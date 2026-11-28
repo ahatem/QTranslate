@@ -7,6 +7,7 @@ import com.github.ahatem.qtranslate.core.settings.data.HotkeyAction
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyBinding
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyConflict
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyConflictDetector
+import com.github.ahatem.qtranslate.core.settings.data.HotkeyDraftOperations
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyPresetKind
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyPresets
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyScope
