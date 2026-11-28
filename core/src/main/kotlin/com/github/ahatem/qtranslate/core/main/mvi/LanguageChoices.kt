@@ -1,7 +1,6 @@
-package com.github.ahatem.qtranslate.ui.swing.main
+package com.github.ahatem.qtranslate.core.main.mvi
 
 import com.github.ahatem.qtranslate.api.language.LanguageCode
-import com.github.ahatem.qtranslate.core.main.mvi.MainState
 
 /**
  * The two language lists the pickers offer.
@@ -9,13 +8,13 @@ import com.github.ahatem.qtranslate.core.main.mvi.MainState
  * They are not the same question, so they answer to pins differently: Pinned Languages narrows
  * what the user can translate *into*, and never what they can translate *from*.
  */
-internal data class LanguageChoices(
+data class LanguageChoices(
     val sourceLanguages: List<LanguageCode>,
     val targetLanguages: List<LanguageCode>,
 )
 
 /** Both pickers' choices for [pinnedLanguages]. */
-internal fun MainState.languageChoices(pinnedLanguages: List<String>): LanguageChoices =
+fun MainState.languageChoices(pinnedLanguages: List<String>): LanguageChoices =
     LanguageChoices(
         sourceLanguages = availableLanguages,
         targetLanguages = targetLanguageChoices(pinnedLanguages),
@@ -34,7 +33,7 @@ internal fun MainState.languageChoices(pinnedLanguages: List<String>): LanguageC
  * - A pin the active translator does not support contributes nothing here. The pin itself stays
  *   in the configuration, so it comes back when a translator that supports it is selected.
  */
-internal fun MainState.targetLanguageChoices(pinnedLanguages: List<String>): List<LanguageCode> {
+fun MainState.targetLanguageChoices(pinnedLanguages: List<String>): List<LanguageCode> {
     val targets = availableLanguages.filter { it != LanguageCode.AUTO }
     if (pinnedLanguages.isEmpty()) return targets
     val pinned = pinnedLanguages.toSet()
