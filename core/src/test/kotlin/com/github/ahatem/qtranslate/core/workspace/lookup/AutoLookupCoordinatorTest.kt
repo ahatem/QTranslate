@@ -1,4 +1,4 @@
-package com.github.ahatem.qtranslate.ui.swing.main.lookup
+package com.github.ahatem.qtranslate.core.workspace.lookup
 
 import com.github.ahatem.qtranslate.api.language.LanguageCode
 import com.github.ahatem.qtranslate.core.main.mvi.LookupTool
@@ -9,19 +9,26 @@ import com.github.ahatem.qtranslate.core.settings.data.DictionaryAutoSource
 import com.github.ahatem.qtranslate.core.settings.mvi.SettingsState
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
-import javax.swing.SwingUtilities
+import java.util.concurrent.Executors
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class AutoLookupCoordinatorTest {
     private class Harness(config: Configuration, initial: MainState, var mainVisible: Boolean = true) {
+        /** Stands in for the toolkit thread: the dock may only be touched on this one thread. */
+        @Volatile var uiThread: Thread? = null
+        val uiContext: ExecutorCoroutineDispatcher = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "auto-lookup-ui").apply { isDaemon = true }.also { uiThread = it }
+        }.asCoroutineDispatcher()
         val main = MutableStateFlow(initial)
         val settings = MutableStateFlow(SettingsState.initial(config))
         val intents = Channel<MainIntent>(Channel.UNLIMITED)
@@ -32,8 +39,9 @@ class AutoLookupCoordinatorTest {
             dispatch = { intents.trySend(it).getOrThrow() },
             isMainVisible = { mainVisible },
             setDictionarySearchWord = {
-                dockWords.trySend(it to SwingUtilities.isEventDispatchThread()).getOrThrow()
+                dockWords.trySend(it to (Thread.currentThread() === uiThread)).getOrThrow()
             },
+            uiContext = uiContext,
         )
 
         fun finish(input: String = "hello", translated: String = "hola") {
@@ -63,6 +71,7 @@ class AutoLookupCoordinatorTest {
             harness.block()
         } finally {
             job.cancelAndJoin()
+            harness.uiContext.close()
         }
     }
 
@@ -164,7 +173,7 @@ class AutoLookupCoordinatorTest {
     }
 
     @Test
-    fun `open visible dictionary refreshes on completion on the Swing thread`() =
+    fun `open visible dictionary refreshes on completion on the UI context`() =
         check(initial = MainState(isLookupDockOpen = true)) {
             finish()
             assertEquals(

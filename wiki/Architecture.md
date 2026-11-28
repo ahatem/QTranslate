@@ -95,7 +95,8 @@ Business logic lives in feature owners, not stores. Each one guards a narrow res
 - `SelectActiveServiceUseCase` — observes available services, resolves language lists
 - `CheckForUpdatesUseCase` — queries GitHub releases API
 - `workspace/lookup` — `LookupWordUseCase`, `SearchImagesUseCase`,
-  `FetchInlineDefinitionUseCase` and their session owners
+  `FetchInlineDefinitionUseCase` and their session owners, plus `AutoLookupCoordinator`, which
+  decides when a finished translation looks a word up automatically
 
 ### Plugin subsystem
 

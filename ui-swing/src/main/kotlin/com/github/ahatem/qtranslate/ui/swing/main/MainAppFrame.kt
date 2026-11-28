@@ -33,6 +33,7 @@ import com.github.ahatem.qtranslate.api.plugin.ServiceRole
 import com.github.ahatem.qtranslate.core.shared.notification.AppNotification
 import com.github.ahatem.qtranslate.core.shared.notification.NotificationBus
 import com.github.ahatem.qtranslate.core.shared.notification.NotificationCode
+import com.github.ahatem.qtranslate.core.workspace.lookup.AutoLookupCoordinator
 import com.github.ahatem.qtranslate.ui.swing.about.InfoDialog
 import com.github.ahatem.qtranslate.ui.swing.about.InfoDialogState
 import com.github.ahatem.qtranslate.ui.swing.dictionary.DictionaryDialog
@@ -55,7 +56,6 @@ import com.github.ahatem.qtranslate.ui.swing.main.input.PasteInjector
 import com.github.ahatem.qtranslate.ui.swing.main.input.QInputPasteInjector
 import com.github.ahatem.qtranslate.ui.swing.main.layout.DockRoomPlanner
 import com.github.ahatem.qtranslate.ui.swing.main.layout.LayoutManager
-import com.github.ahatem.qtranslate.ui.swing.main.lookup.AutoLookupCoordinator
 import com.github.ahatem.qtranslate.ui.swing.main.menus.*
 import com.github.ahatem.qtranslate.ui.swing.ocr.OcrWorkspaceDialog
 import com.github.ahatem.qtranslate.ui.swing.quicktranslate.QuickTranslateDialog
@@ -337,6 +337,7 @@ class MainAppFrame(
         dispatch = { mainStore.dispatch(it) },
         isMainVisible = { isVisible },
         setDictionarySearchWord = { mainContentView.setDictionarySearchWord(it) },
+        uiContext = Dispatchers.Swing,
     )
 
     private val selectionTranslateButton = SelectionTranslateButton(
