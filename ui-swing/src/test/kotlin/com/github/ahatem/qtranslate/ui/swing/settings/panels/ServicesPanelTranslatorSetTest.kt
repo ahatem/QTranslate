@@ -181,7 +181,7 @@ class ServicesPanelTranslatorSetTest {
 
     @Test
     fun `add offers only usable translators that are not configured`() {
-        val installed = listOf("google", "bing", "deepl", "yandex").map { ServiceOption(it, it) }
+        val installed = listOf("google", "bing", "deepl", "yandex").map { ServiceEntry(it, it) }
         val model = translatorSetModel(
             config(preset("p", "google", "bing"), disabled = setOf("yandex")),
             installed
@@ -351,15 +351,15 @@ class ServicesPanelTranslatorSetTest {
 
     // ---- other services ----
 
-    private fun dictionaryCombo(page: Page): JComboBox<ServiceOption> {
+    private fun dictionaryCombo(page: Page): JComboBox<ServiceEntry> {
         @Suppress("UNCHECKED_CAST")
-        return page.find("service-combo:DICTIONARY") as JComboBox<ServiceOption>
+        return page.find("service-combo:DICTIONARY") as JComboBox<ServiceEntry>
     }
 
-    private fun JComboBox<ServiceOption>.selectedOption(): ServiceOption? = onEdt { selectedItem as? ServiceOption }
+    private fun JComboBox<ServiceEntry>.selectedOption(): ServiceEntry? = onEdt { selectedItem as? ServiceEntry }
 
     @Suppress("UNCHECKED_CAST")
-    private fun JComboBox<ServiceOption>.labelAt(index: Int): String = onEdt {
+    private fun JComboBox<ServiceEntry>.labelAt(index: Int): String = onEdt {
         val renderer = renderer as javax.swing.ListCellRenderer<Any?>
         (renderer.getListCellRendererComponent(JList<Any?>(), getItemAt(index), index, false, false) as JLabel).text
     }
