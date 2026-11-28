@@ -601,6 +601,30 @@ class SlotLayoutStructureTest {
         }
     }
 
+    @Test
+    fun `a slot narrower than its rows keeps every row at its preferred height`() {
+        // GridBagLayout lays out every child at its minimum size once its container is narrower
+        // than the preferred width. A row of three service pickers is wider than a small window,
+        // so the bottom slot squashed the pickers to their minimum height.
+        onEdt {
+            val wide = JPanel().apply {
+                preferredSize = Dimension(600, 48)
+                minimumSize = Dimension(0, 12)
+            }
+            val other = JPanel().apply {
+                preferredSize = Dimension(100, 30)
+                minimumSize = Dimension(0, 8)
+            }
+            val column = assertNotNull(LayoutBuilders.slotColumn(listOf(wide, other), rowGap = 4))
+            column.setSize(300, column.preferredSize.height)
+            column.doLayout()
+
+            assertEquals(48, wide.height, "the wide row keeps its preferred height")
+            assertEquals(30, other.height, "the second row keeps its preferred height")
+            assertEquals(300, wide.width, "the wide row still fits the width it is given")
+        }
+    }
+
     private fun descendants(root: Component): Sequence<Component> = sequence {
         yield(root)
         if (root is Container) root.components.forEach { yieldAll(descendants(it)) }

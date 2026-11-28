@@ -218,10 +218,11 @@ class TranslatorSelector(
         }
         return JPanel(BorderLayout(4, 2)).apply {
             isOpaque = false
-            minimumSize = Dimension(0, preferredSize.height)
             add(JLabel(label), BorderLayout.PAGE_START)
             add(combo)
             add(gear, BorderLayout.LINE_END)
+            // Read after the children are added: an empty panel's preferred height is zero.
+            minimumSize = Dimension(0, preferredSize.height)
         }
     }
 
