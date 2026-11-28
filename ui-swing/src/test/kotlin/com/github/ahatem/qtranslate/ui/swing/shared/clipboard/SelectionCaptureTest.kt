@@ -515,4 +515,41 @@ class SelectionCaptureTest {
         assertEquals("original", clipboard.text)
     }
 
+    @Test
+    fun `capture works on a fresh Windows logon before anything was copied`() = runTest {
+        // #445: the sequence number is zero until the first clipboard write after logon.
+        var sequence = 0
+        val user32 = object : WindowsClipboardChangeMonitor.User32 {
+            override fun GetClipboardSequenceNumber(): Int = sequence
+        }
+        val clipboard = RecordingClipboard(null)
+        val capture = SelectionCapture(clipboard, WindowsClipboardChangeMonitor(user32), {
+            sequence++
+            clipboard.simulateExternalCopy("selected")
+            true
+        }, RecordingLogger())
+
+        var captured: CaptureResult? = null
+        capture.capture { captured = it }
+
+        assertEquals(CaptureResult.Success("selected"), captured)
+        assertNull(clipboard.text)
+    }
+
+    @Test
+    fun `clipboard without access stays unconfirmed instead of reading stale text`() = runTest {
+        // A process without clipboard access keeps reading zero; nothing may be dispatched.
+        val user32 = object : WindowsClipboardChangeMonitor.User32 {
+            override fun GetClipboardSequenceNumber(): Int = 0
+        }
+        val clipboard = RecordingClipboard("stale")
+        val capture = SelectionCapture(clipboard, WindowsClipboardChangeMonitor(user32), { true }, RecordingLogger())
+
+        var captured: CaptureResult? = null
+        capture.capture { captured = it }
+
+        assertEquals(CaptureResult.Failed(CaptureFailure.COPY_UNCONFIRMED), captured)
+        assertEquals("stale", clipboard.text)
+    }
+
 }
