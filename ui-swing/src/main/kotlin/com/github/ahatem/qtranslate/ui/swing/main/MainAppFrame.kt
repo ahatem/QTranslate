@@ -2,7 +2,6 @@ package com.github.ahatem.qtranslate.ui.swing.main
 
 import com.formdev.flatlaf.FlatLaf
 import com.formdev.flatlaf.extras.components.FlatButton
-import com.formdev.flatlaf.util.FontUtils
 import com.formdev.flatlaf.util.UIScale
 import com.github.ahatem.qtranslate.api.core.Logger
 import com.github.ahatem.qtranslate.api.language.LanguageCode
@@ -66,6 +65,7 @@ import com.github.ahatem.qtranslate.ui.swing.settings.SettingsDialog
 import com.github.ahatem.qtranslate.ui.swing.settings.panels.DynamicPluginSettingsDialog
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.IconManager
 import com.github.ahatem.qtranslate.ui.swing.shared.theme.SystemThemeWatcher
+import com.github.ahatem.qtranslate.ui.swing.shared.theme.installInterfaceDefaults
 import com.github.ahatem.qtranslate.ui.swing.shared.theme.ThemeManager
 import com.github.ahatem.qtranslate.ui.swing.shared.util.*
 import com.github.ahatem.qtranslate.ui.swing.shared.widgets.SkipMarkedFocusPolicy
@@ -715,14 +715,7 @@ class MainAppFrame(
                             val theme = themeManager.findThemeById(config.themeId)
                             themeManager.applyTheme(theme)
 
-                            val scaledFont = config.scaledUiFont
-                            val defaultFont = FontUtils.getCompositeFont(
-                                scaledFont.name,
-                                Font.PLAIN,
-                                scaledFont.size
-                            )
-                            UIManager.put("defaultFont", defaultFont)
-                            UIManager.put("TitlePane.unifiedBackground", config.useUnifiedTitleBar)
+                            installInterfaceDefaults(config)
 
                             FlatLaf.updateUI()
                         } catch (e: Exception) {
