@@ -614,7 +614,7 @@ class MainGlobalKeyListener(
         }
         if (event.button != MouseButtonId.LEFT) return
         // A drag or a double/triple click (word or line selection) both select text.
-        val selected = gestureTracker.onReleased(mouseEventTimeMs(event))
+        val selected = gestureTracker.onReleased()
         if (!selected || !runtimeState.selectionCaptureEnabled) return
 
         val pointer = event.location
