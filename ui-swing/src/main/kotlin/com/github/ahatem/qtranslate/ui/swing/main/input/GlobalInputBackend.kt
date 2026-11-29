@@ -120,6 +120,8 @@ sealed interface GlobalInputEvent {
         val button: MouseButtonId,
         val pressed: Boolean,
         val location: Point,
+        /** Monotonic time in ms, never wall-clock. [Long.MIN_VALUE] when the backend provides none. */
+        val timestampMs: Long = Long.MIN_VALUE,
     ) : GlobalInputEvent
 
     /** Global mouse motion (only delivered while the primary button is held). */

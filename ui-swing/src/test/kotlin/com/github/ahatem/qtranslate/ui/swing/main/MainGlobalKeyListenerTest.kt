@@ -742,6 +742,52 @@ class MainGlobalKeyListenerTest {
         assertEquals(0, harness.selections)
     }
 
+    private fun TestScope.emitClick(harness: Harness, at: Point, pressMs: Long) {
+        harness.backend.emit(GlobalInputEvent.MouseButton(MouseButtonId.LEFT, true, at, timestampMs = pressMs))
+        harness.backend.emit(GlobalInputEvent.MouseButton(MouseButtonId.LEFT, false, at, timestampMs = pressMs + 40))
+    }
+
+    @Test
+    fun `double click selecting a word captures exactly once`() = runTest {
+        val harness = Harness(scope = this, captureFactory = successCapture("word"))
+        harness.set(InputRuntimeState(selectionCaptureEnabled = true))
+        harness.listener.initialize()
+
+        emitClick(harness, Point(200, 200), pressMs = 1_000)
+        advanceUntilIdle()
+        assertEquals(0, harness.selections)
+        emitClick(harness, Point(201, 200), pressMs = 1_150)
+        advanceUntilIdle()
+
+        assertEquals(1, harness.selections)
+    }
+
+    @Test
+    fun `two slow clicks never capture`() = runTest {
+        val harness = Harness(scope = this, captureFactory = successCapture("word"))
+        harness.set(InputRuntimeState(selectionCaptureEnabled = true))
+        harness.listener.initialize()
+
+        emitClick(harness, Point(200, 200), pressMs = 1_000)
+        emitClick(harness, Point(200, 200), pressMs = 5_000)
+        advanceUntilIdle()
+
+        assertEquals(0, harness.selections)
+    }
+
+    @Test
+    fun `double click with the icon feature off never captures`() = runTest {
+        val harness = Harness(scope = this, captureFactory = successCapture("word"))
+        harness.set(InputRuntimeState(selectionCaptureEnabled = false))
+        harness.listener.initialize()
+
+        emitClick(harness, Point(200, 200), pressMs = 1_000)
+        emitClick(harness, Point(200, 200), pressMs = 1_150)
+        advanceUntilIdle()
+
+        assertEquals(0, harness.selections)
+    }
+
     private fun TestScope.assertForegroundSelectionTracking(qTranslateWindowActive: Boolean, expected: Int) {
         val harness = Harness(
             scope = this,
