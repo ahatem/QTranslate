@@ -116,7 +116,6 @@ class OcrWorkflowRoutingTest {
             advanceUntilIdle()
 
             val event = fixture.events.filterIsInstance<MainEvent.OpenOcrWorkspace>().single()
-            assertFalse(event.autoTranslate)
             assertEquals(null, event.initialText)
             assertEquals(fixture.image(), event.image)
             assertEquals(0, fixture.ocr.requests.size)
@@ -191,7 +190,6 @@ class OcrWorkflowRoutingTest {
             advanceUntilIdle()
 
             val event = fixture.events.filterIsInstance<MainEvent.OpenOcrWorkspace>().single()
-            assertTrue(event.autoTranslate)
             assertEquals("workspace text", event.initialText)
             assertEquals(fixture.image(), event.image)
             assertTrue(fixture.translator.received.isEmpty(), "the workspace owns its translation")
@@ -237,7 +235,6 @@ class OcrWorkflowRoutingTest {
                 // The capture is kept: the user fixes the language or engine instead of capturing again.
                 val open = fixture.events.filterIsInstance<MainEvent.OpenOcrWorkspace>().single()
                 assertEquals(fixture.image(), open.image, case.label)
-                assertFalse(open.autoTranslate, case.label)
                 assertEquals(null, open.initialText, case.label)
                 val error = open.initialError
                 if (case.error is OcrWorkspaceError.Failed) {
@@ -413,7 +410,6 @@ class OcrWorkflowRoutingTest {
             advanceUntilIdle()
 
             val open = fixture.events.filterIsInstance<MainEvent.OpenOcrWorkspace>().single()
-            assertTrue(open.autoTranslate)
             assertTrue(open.ocrToken != null, "workspace must learn the capture identity")
 
             fixture.translator.beforeTranslate = { text ->

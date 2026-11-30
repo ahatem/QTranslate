@@ -809,7 +809,7 @@ class MainStore(
             OcrPostSelectionAction.OPEN_WORKSPACE -> startOwnedOcrJob(token) {
                 publishOcrEvent(
                     token,
-                    MainEvent.OpenOcrWorkspace(image = image, autoTranslate = false, ocrToken = token),
+                    MainEvent.OpenOcrWorkspace(image = image, ocrToken = token),
                 )
             }
             OcrPostSelectionAction.SHOW_ACTIONS -> Unit
@@ -936,7 +936,6 @@ class MainStore(
                     events = listOf(
                         MainEvent.OpenOcrWorkspace(
                             image = image,
-                            autoTranslate = false,
                             ocrToken = token,
                             initialError = outcome.workspaceError() ?: OcrWorkspaceError.NoText,
                         )
@@ -966,7 +965,6 @@ class MainStore(
                     events = listOf(
                         MainEvent.OpenOcrWorkspace(
                             image = image,
-                            autoTranslate = true,
                             initialText = preparedText,
                             initialRegions = recognized.regions,
                             initialLanguage = recognized.detectedLanguage

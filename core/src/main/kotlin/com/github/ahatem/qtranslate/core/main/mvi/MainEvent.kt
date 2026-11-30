@@ -41,11 +41,11 @@ sealed interface MainEvent : UiEvent {
      * @param initialText When non-null, an OCR result is already available and the workspace can
      *   adopt it instead of immediately running recognition again.
      * @param initialLanguage The language that OCR result belongs to, when known.
-     * @param autoTranslate Translate the initial text after the workspace adopts it.
+     *
+     * The workspace translates whatever text it has by itself, so there is no translate flag.
      */
     data class OpenOcrWorkspace(
         val image: ImageData,
-        val autoTranslate: Boolean,
         val initialText: String? = null,
         val initialRegions: List<OCRTextRegion> = emptyList(),
         val initialLanguage: LanguageCode? = null,

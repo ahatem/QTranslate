@@ -8,7 +8,6 @@ import com.github.ahatem.qtranslate.api.ocr.OCRTextRegion
 import com.github.ahatem.qtranslate.core.localization.LocalizationManager
 import com.github.ahatem.qtranslate.core.localization.getDisplayName
 import com.github.ahatem.qtranslate.core.main.mvi.MainIntent
-import com.github.ahatem.qtranslate.core.main.mvi.MainState
 import com.github.ahatem.qtranslate.core.main.mvi.MainStore
 import com.github.ahatem.qtranslate.core.settings.data.TextSource
 import com.github.ahatem.qtranslate.core.ocr.OcrExtractionUseCase
@@ -17,6 +16,7 @@ import com.github.ahatem.qtranslate.core.ocr.OcrServiceCatalog
 import com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceError
 import com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceState
 import com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceStore
+import com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceTranslator
 import com.github.ahatem.qtranslate.core.settings.data.Position
 import com.github.ahatem.qtranslate.core.settings.data.Size
 import com.github.ahatem.qtranslate.core.settings.mvi.SettingsIntent
@@ -59,8 +59,9 @@ import javax.swing.filechooser.FileNameExtensionFilter
  * The dedicated OCR utility window.
  *
  * It is intentionally compact: image and recognition on the left, editable text and translation
- * on the right. It owns OCR work through [OcrWorkspaceStore]; translation is dispatched to the
- * canonical [MainStore] and observed back, so this window never becomes a second translator.
+ * on the right. [OcrWorkspaceStore] owns both recognition and translation, so working on a capture
+ * never rewrites the main window's input, languages or history. "Open in main window" is the one
+ * explicit hand-over to the canonical [MainStore].
  */
 class OcrWorkspaceDialog(
     /**
@@ -78,6 +79,8 @@ class OcrWorkspaceDialog(
     private val onShowMainWindow: () -> Unit,
     private val onOpenSettings: () -> Unit,
     private val onClosed: () -> Unit = {},
+    /** Translates the workspace's text. Null only in harnesses without translation services. */
+    translator: OcrWorkspaceTranslator? = null,
 ) : JDialog(owner, localizer.getString("ocr_workspace.title"), false) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineName("OcrWorkspaceDialog"))
@@ -88,6 +91,12 @@ class OcrWorkspaceDialog(
         configuration = { settingsStore.state.value.workingConfiguration },
         ocrSettings = { settingsStore.state.value.workingConfiguration.ocr },
         translationSource = { mainStore.state.value.sourceLanguage },
+        translationTarget = mainStore.state.value.targetLanguage,
+        translator = translator ?: OcrWorkspaceTranslator { _, _, _ ->
+            com.github.michaelbull.result.Err(
+                com.github.ahatem.qtranslate.api.plugin.ServiceError.ConfigurationError("No translator")
+            )
+        },
     )
 
     private val imagePanel = OcrImagePanel()
@@ -130,14 +139,9 @@ class OcrWorkspaceDialog(
     private var updatingOcrText = false
     private var updatingCombos = false
     private var lastOcrState: OcrWorkspaceState? = null
-    private var expectedTranslationInput: String? = null
-    // Written from the translation callback (Default dispatcher) via invokeLater
-    // in recordTranslationRequest, so all dialog reads stay on the EDT.
-    private var expectedRequestId: Long? = null
-    /** OCR capture identity from the OpenOcrWorkspace event, for workspace translations. */
+    private var availableLanguages: List<LanguageCode> = emptyList()
+    /** OCR capture identity from the OpenOcrWorkspace event, filed with "Open in main window". */
     private var currentOcrToken: Long? = null
-    private var translatedTextForCurrent: String = ""
-    private var autoTranslatePending = false
     private var regionRanges: List<IntRange> = emptyList()
 
     @Volatile
@@ -172,11 +176,13 @@ class OcrWorkspaceDialog(
         })
     }
 
-    /** Opens [image] and, when requested, starts recognition immediately. */
+    /**
+     * Opens [image]. With [initialText] it adopts that recognition result; otherwise it recognizes
+     * the image, unless [initialError] says why recognition already failed for it.
+     */
     fun openImage(
         image: ImageData,
         label: String,
-        autoTranslate: Boolean,
         initialText: String? = null,
         initialRegions: List<OCRTextRegion> = emptyList(),
         initialLanguage: LanguageCode? = null,
@@ -199,7 +205,6 @@ class OcrWorkspaceDialog(
                     decoded = decoded,
                     image = image,
                     label = label,
-                    autoTranslate = autoTranslate,
                     initialText = initialText,
                     initialRegions = initialRegions,
                     initialLanguage = initialLanguage,
@@ -225,7 +230,6 @@ class OcrWorkspaceDialog(
                     decoded = materialized.image,
                     image = materialized.data,
                     label = label,
-                    autoTranslate = false,
                 )
             }
         }
@@ -257,24 +261,11 @@ class OcrWorkspaceDialog(
     /** Claims the visible input slot synchronously, before any file or clipboard work starts. */
     private fun claimImageInput(): Long? {
         if (closed) return null
-        cancelWorkspaceTranslationIfRunning()
         imagePanel.currentImage()?.let { lastGoodPanelImage = it }
+        // The store drops the old text's translation along with the old image.
         val token = store.beginImageInput() ?: return null
         imagePanel.setImage(null)
-        invalidateWorkspaceTranslation()
-        autoTranslatePending = false
         return token
-    }
-
-    /** A new input supersedes the translation that belonged to the old one. Cancellation is
-     * gated by request identity in MainStore: a newer manual request with the same text
-     * is never cancelled here. */
-    private fun cancelWorkspaceTranslationIfRunning() {
-        val expected = expectedTranslationInput ?: return
-        val main = mainStore.state.value
-        if (main.isLoading && main.inputText == expected) {
-            expectedRequestId?.let { mainStore.dispatch(MainIntent.CancelTranslationIfCurrent(it)) }
-        }
     }
 
     private fun failMaterialization(token: Long, error: OcrWorkspaceError) {
@@ -288,15 +279,14 @@ class OcrWorkspaceDialog(
 
     /**
      * Publishes materialized bytes only when [token] still owns the input. The image panel, OCR
-     * auto-run and optional initial translation all follow that same decision, so text and
-     * geometry from image A can never attach to an image B shown later.
+     * auto-run and translation all follow that same decision, so text and geometry from image A
+     * can never attach to an image B shown later.
      */
     private fun finishMaterialization(
         token: Long,
         decoded: BufferedImage,
         image: ImageData,
         label: String,
-        autoTranslate: Boolean,
         initialText: String? = null,
         initialRegions: List<OCRTextRegion> = emptyList(),
         initialLanguage: LanguageCode? = null,
@@ -316,7 +306,6 @@ class OcrWorkspaceDialog(
 
         imagePanel.setImage(decoded)
         lastGoodPanelImage = decoded
-        autoTranslatePending = autoTranslate && initialText == null
         updateInfo()
         if (!isVisible) {
             isVisible = true
@@ -326,10 +315,6 @@ class OcrWorkspaceDialog(
             if (!store.isImageInputCurrent(token)) return@invokeLater
             imagePanel.fitToWindow(imageScroll.viewport.extentSize)
             zoomLabel.text = "${(imagePanel.zoomScale() * 100).toInt()}%"
-            if (autoTranslate && initialText != null) {
-                translateCurrentText(initialText)
-                autoTranslatePending = false
-            }
             ocrTextArea.requestFocusInWindow()
         }
     }
@@ -707,24 +692,19 @@ class OcrWorkspaceDialog(
         recognizeButton.addActionListener { store.runOcr() }
         cancelRecognitionButton.addActionListener { store.cancelOcr() }
         copyOcrButton.addActionListener { copyText(selectedOrAll(ocrTextArea)) }
-        copyTranslationButton.addActionListener { copyText(translatedTextForCurrent) }
+        copyTranslationButton.addActionListener { copyText(shownTranslation()) }
         listenOcrButton.addActionListener { listenOcrText() }
-        listenTranslationButton.addActionListener { listen(translatedTextForCurrent, TextSource.Output) }
-        translateButton.addActionListener { translateCurrentText(ocrTextArea.text) }
-        swapButton.addActionListener { swapLanguages() }
+        listenTranslationButton.addActionListener { listen(shownTranslation(), TextSource.Output) }
+        translateButton.addActionListener { store.translateNow() }
+        swapButton.addActionListener { store.swapTranslationLanguages() }
+        // The workspace keeps its own From and To; the main window's language bar is untouched.
         sourceCombo.addActionListener {
             if (updatingCombos) return@addActionListener
-            (sourceCombo.selectedItem as? LanguageCode)?.let {
-                mainStore.dispatch(MainIntent.SelectSourceLanguage(it))
-                retranslateIfVisible()
-            }
+            (sourceCombo.selectedItem as? LanguageCode)?.let(store::selectTranslationSource)
         }
         targetCombo.addActionListener {
             if (updatingCombos) return@addActionListener
-            (targetCombo.selectedItem as? LanguageCode)?.let {
-                mainStore.dispatch(MainIntent.SelectTargetLanguage(it))
-                retranslateIfVisible()
-            }
+            (targetCombo.selectedItem as? LanguageCode)?.let(store::selectTranslationTarget)
         }
 
         ocrTextArea.document.addDocumentListener(object : DocumentListener {
@@ -773,15 +753,15 @@ class OcrWorkspaceDialog(
         val mask = Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx
         // Esc stops work before it closes: recognition first, then this window's translation.
         bind(KeyEvent.VK_ESCAPE, 0) {
-            when (resolveOcrEscape(lastOcrState?.isRecognizing == true, isTranslatingHere())) {
+            when (resolveOcrEscape(lastOcrState?.isRecognizing == true, lastOcrState?.isTranslating == true)) {
                 OcrEscapeAction.CANCEL_RECOGNITION -> store.cancelOcr()
-                OcrEscapeAction.CANCEL_TRANSLATION -> cancelWorkspaceTranslationIfRunning()
+                OcrEscapeAction.CANCEL_TRANSLATION -> store.cancelTranslation()
                 OcrEscapeAction.CLOSE -> closeWorkspace()
             }
         }
         // Ctrl/Cmd+Enter mirrors the main window's TRANSLATE binding; safe while editing
         // (plain Enter still inserts a newline).
-        bind(KeyEvent.VK_ENTER, mask) { if (translateButton.isEnabled) translateCurrentText(ocrTextArea.text) }
+        bind(KeyEvent.VK_ENTER, mask) { if (translateButton.isEnabled) store.translateNow() }
         bindGuarded(OcrShortcut.RECOGNIZE, KeyEvent.VK_R, mask) { if (lastOcrState?.canRunOcr == true) store.runOcr() }
         bindGuarded(OcrShortcut.OPEN_IMAGE, KeyEvent.VK_O, mask) { if (!closed) chooseImageFile() }
         bindGuarded(OcrShortcut.SAVE_IMAGE, KeyEvent.VK_S, mask) { if (imagePanel.currentImage() != null) saveCurrentImage() }
@@ -818,21 +798,20 @@ class OcrWorkspaceDialog(
     private fun shortcutStroke(code: Int): KeyStroke =
         KeyStroke.getKeyStroke(code, Toolkit.getDefaultToolkit().menuShortcutKeyMaskEx)
 
-    /** Whether the shared translation workspace is currently translating this window's text. */
-    private fun isTranslatingHere(): Boolean {
-        val expected = expectedTranslationInput ?: return false
-        val main = mainStore.state.value
-        return main.isLoading && main.inputText == expected
-    }
-
     private fun observeState() {
         scope.launch {
             store.state.collect { state ->
                 withContext(Dispatchers.Swing) { renderOcr(state) }
             }
         }
+        // Only the list of languages comes from the main window; the choice is the workspace's.
         scope.launch(Dispatchers.Swing) {
-            mainStore.state.collect { renderMain(it) }
+            mainStore.state.collect { main ->
+                if (main.availableLanguages != availableLanguages) {
+                    availableLanguages = main.availableLanguages
+                    lastOcrState?.let(::renderTranslation)
+                }
+            }
         }
     }
 
@@ -841,11 +820,6 @@ class OcrWorkspaceDialog(
         lastOcrState = state
         (imageCards.layout as CardLayout).show(imageCards, if (state.hasImage || state.isLoadingImage) "image" else "empty")
         imageControls.isVisible = state.hasImage
-        if (previous != null && previous.recognizedText != state.recognizedText) {
-            // The translation workspace stores one source string. A new recognition result or
-            // an edit makes any previous workspace translation describe different text.
-            invalidateWorkspaceTranslation()
-        }
 
         val busy = state.isRecognizing || state.isLoadingImage
         updatingCombos = true
@@ -868,14 +842,10 @@ class OcrWorkspaceDialog(
         cancelRecognitionButton.isEnabled = state.isRecognizing
         cancelRecognitionButton.isVisible = state.isRecognizing
         recognizeButton.isVisible = !state.isRecognizing
-        val translation = mainStore.state.value
-        val translatingHere = expectedTranslationInput != null && translation.inputText == expectedTranslationInput && translation.isLoading
-        translateButton.isEnabled = state.canTranslate && !state.isRecognizing && !translatingHere
         copyOcrButton.isEnabled = state.hasText
         listenOcrButton.isEnabled = state.hasText
         acquisitionBar.setImageAvailable(state.hasImage)
-        copyTranslationButton.isEnabled = translatedTextForCurrent.isNotBlank()
-        listenTranslationButton.isEnabled = translatedTextForCurrent.isNotBlank()
+        renderTranslation(state)
         annotationsCheck.isEnabled = state.regions.isNotEmpty()
         annotationsCheck.isSelected = state.showAnnotations && state.regions.isNotEmpty()
         // Accent whichever action is the natural next step; Enter fires it outside text areas.
@@ -922,151 +892,61 @@ class OcrWorkspaceDialog(
         updateInfo()
         regionRanges = buildRegionRanges(state.recognizedText, state.regions)
 
-        if (previous != null && previous.isRecognizing && !state.isRecognizing) {
-            if (state.hasText) {
-                ocrTextArea.requestFocusInWindow()
-                if (autoTranslatePending) {
-                    autoTranslatePending = false
-                    translateCurrentText(state.recognizedText)
-                }
-            } else {
-                autoTranslatePending = false
-            }
+        if (previous != null && previous.isRecognizing && !state.isRecognizing && state.hasText) {
+            ocrTextArea.requestFocusInWindow()
         }
     }
 
-    private fun renderMain(state: MainState) {
+    /** The translation half: From/To, the result and its actions, all from the workspace store. */
+    private fun renderTranslation(state: OcrWorkspaceState) {
         updatingCombos = true
-        sourceCombo.syncItems(state.availableLanguages, state.sourceLanguage)
-        sourceCombo.isEnabled = state.availableLanguages.isNotEmpty()
-        val targets = state.availableLanguages.filter { it != LanguageCode.AUTO }
-        targetCombo.syncItems(targets, state.targetLanguage)
+        sourceCombo.syncItems(availableLanguages, state.translationSource.takeIf { it in availableLanguages })
+        sourceCombo.isEnabled = availableLanguages.isNotEmpty()
+        val targets = availableLanguages.filter { it != LanguageCode.AUTO }
+        targetCombo.syncItems(targets, state.translationTarget.takeIf { it in targets })
         targetCombo.isEnabled = targets.isNotEmpty()
         updatingCombos = false
-        // Swapping with an auto-detected source would make the target "auto", which is invalid.
-        swapButton.isEnabled = state.sourceLanguage != LanguageCode.AUTO && targets.isNotEmpty()
+        // With From on Auto, a swap needs the recognized language to put in To.
+        swapButton.isEnabled = targets.isNotEmpty() &&
+            (state.translationSource != LanguageCode.AUTO || state.recognizedLanguage != null)
 
-        val expected = expectedTranslationInput
-        val isThisRequest = expected != null && state.inputText == expected
-        if (isThisRequest) {
-            translatedTextForCurrent = if (!state.isLoading && !state.translationFailed) {
-                state.translatedText
-            } else {
-                ""
-            }
-            translationArea.text = when {
-                state.isLoading -> localizer.getString("ocr_workspace.translating")
-                state.translationFailed && state.translatedText.isBlank() ->
-                    localizer.getString("ocr_workspace.translation_failed")
-                else -> state.translatedText
-            }
-            translationArea.foreground = if (state.translationFailed) {
-                errorColor()
-            } else {
-                UIManager.getColor("TextArea.foreground")
-            }
-            translationArea.autoOrient()
-            translateButton.isEnabled = ocrTextArea.text.isNotBlank() &&
-                !state.isLoading &&
-                lastOcrState?.isRecognizing != true
-            copyTranslationButton.isEnabled = translatedTextForCurrent.isNotBlank()
-            listenTranslationButton.isEnabled = translatedTextForCurrent.isNotBlank()
-        } else if (state.inputText != expected) {
-            // Another surface now owns the shared translation workspace. Do not display an
-            // unrelated result as if it belonged to this OCR source.
-            invalidateWorkspaceTranslation()
+        translateButton.isEnabled = state.canTranslate
+        translationArea.text = when {
+            state.isTranslating && state.translatedText.isBlank() -> localizer.getString("ocr_workspace.translating")
+            state.translationFailed -> localizer.getString("ocr_workspace.translation_failed")
+            else -> state.translatedText
         }
+        translationArea.foreground = if (state.translationFailed) {
+            errorColor()
+        } else {
+            UIManager.getColor("TextArea.foreground")
+        }
+        translationArea.autoOrient()
+        val hasTranslation = shownTranslation().isNotBlank()
+        copyTranslationButton.isEnabled = hasTranslation
+        listenTranslationButton.isEnabled = hasTranslation
     }
 
-    private fun invalidateWorkspaceTranslation() {
-        expectedTranslationInput = null
-        expectedRequestId = null
-        translatedTextForCurrent = ""
-        translationArea.text = ""
-        translationArea.foreground = UIManager.getColor("TextArea.foreground")
-        copyTranslationButton.isEnabled = false
-        listenTranslationButton.isEnabled = false
-    }
-
-    private fun translateCurrentText(text: String) {
-        if (text.isBlank()) return
-        mainStore.dispatch(MainIntent.UpdateInputText(text))
-        val prepared = mainStore.state.value.inputText
-        if (prepared.isBlank()) return
-        expectedTranslationInput = prepared
-        expectedRequestId = null
-        translatedTextForCurrent = ""
-        translationArea.text = localizer.getString("ocr_workspace.translating")
-        translationArea.foreground = UIManager.getColor("TextArea.foreground")
-        copyTranslationButton.isEnabled = false
-        listenTranslationButton.isEnabled = false
-        // ocrWorkspaceToken files this request under the capture that opened the
-        // workspace (null for local file/paste/capture): a newer OCR workflow then
-        // supersedes it, so it can never publish or auto-copy over newer work.
-        // onTranslationClaimed captures its exact identity synchronously inside
-        // dispatch (before this call returns) for the same reason, including the
-        // local token-less path.
-        mainStore.dispatch(
-            MainIntent.Translate(
-                text = prepared,
-                onTranslationClaimed = { requestId -> recordTranslationRequest(prepared, requestId) },
-                ocrWorkspaceToken = currentOcrToken,
-            )
-        )
-    }
-
-    private fun retranslateIfVisible() {
-        val text = expectedTranslationInput ?: return
-        translatedTextForCurrent = ""
-        expectedRequestId = null
-        mainStore.dispatch(
-            MainIntent.Translate(
-                text = text,
-                onTranslationClaimed = { requestId -> recordTranslationRequest(text, requestId) },
-                ocrWorkspaceToken = currentOcrToken,
-            )
-        )
-    }
+    /** The translation of the current text, or empty while there is none to copy or speak. */
+    private fun shownTranslation(): String =
+        lastOcrState?.takeIf { !it.translationFailed }?.translatedText.orEmpty()
 
     /**
-     * Records the claimed request identity only while it is still expected. Workspace
-     * dispatch runs on the EDT and the store claims synchronously inside dispatch, so this
-     * still lands before any later image/text replacement can run; off-EDT callers fall
-     * back to the EDT without losing that ordering.
+     * Hands the workspace's text to the main window with the workspace's languages and translates
+     * it there, where it joins the history. This is the only path from here into the main window.
      */
-    private fun recordTranslationRequest(prepared: String, requestId: Long) {
-        if (SwingUtilities.isEventDispatchThread()) {
-            if (!closed && expectedTranslationInput == prepared) {
-                expectedRequestId = requestId
-            }
-        } else {
-            SwingUtilities.invokeLater {
-                if (!closed && expectedTranslationInput == prepared) {
-                    expectedRequestId = requestId
-                }
-            }
-        }
-    }
-
-    private fun swapLanguages() {
-        val source = sourceCombo.selectedItem as? LanguageCode ?: return
-        val target = targetCombo.selectedItem as? LanguageCode ?: return
-        if (source == LanguageCode.AUTO) return
-        mainStore.dispatch(MainIntent.SelectSourceLanguage(target))
-        mainStore.dispatch(MainIntent.SelectTargetLanguage(source))
-        retranslateIfVisible()
-    }
-
     private fun sendCurrentToMain() {
+        val state = lastOcrState ?: return
         val text = ocrTextArea.text
         if (text.isBlank()) return
-        if (translatedTextForCurrent.isNotBlank() &&
-            expectedTranslationInput == mainStore.state.value.inputText
-        ) {
-            onShowMainWindow()
-            return
+        mainStore.dispatch(MainIntent.SelectSourceLanguage(state.translationSource))
+        mainStore.dispatch(MainIntent.SelectTargetLanguage(state.translationTarget))
+        mainStore.dispatch(MainIntent.UpdateInputText(text))
+        val prepared = mainStore.state.value.inputText
+        if (prepared.isNotBlank()) {
+            // Filed under the capture that opened the workspace, so a newer capture supersedes it.
+            mainStore.dispatch(MainIntent.Translate(text = prepared, ocrWorkspaceToken = currentOcrToken))
         }
-        translateCurrentText(text)
         onShowMainWindow()
     }
 
@@ -1122,7 +1002,6 @@ class OcrWorkspaceDialog(
                         decoded = materialized.image,
                         image = materialized.data,
                         label = file.name,
-                        autoTranslate = false,
                     )
                 }
             }
@@ -1155,7 +1034,6 @@ class OcrWorkspaceDialog(
                         decoded = materialized.image,
                         image = materialized.data,
                         label = localizer.getString("ocr_workspace.clipboard_label"),
-                        autoTranslate = false,
                     )
                 }
             }

@@ -105,6 +105,8 @@ class MainAppFrame(
      * key. Optional so a frame can be built without a translator, which simply hides the action.
      */
     private val translateString: (suspend (String, LanguageCode) -> Result<String>)? = null,
+    /** Translates in the OCR Workspace, apart from the main window's translation and history. */
+    private val ocrTranslator: com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceTranslator? = null,
     /** The application's own secrets, for the proxy password on the Network settings page. */
     private val appSecrets: AppSecretStore? = null,
     /**
@@ -868,7 +870,6 @@ class MainAppFrame(
                         is MainEvent.OpenOcrWorkspace -> {
                             openOcrWorkspace(
                                 image = event.image,
-                                autoTranslate = event.autoTranslate,
                                 initialText = event.initialText,
                                 initialRegions = event.initialRegions,
                                 initialLanguage = event.initialLanguage,
@@ -1206,7 +1207,6 @@ class MainAppFrame(
      */
     private fun openOcrWorkspace(
         image: ImageData,
-        autoTranslate: Boolean,
         initialText: String? = null,
         initialRegions: List<com.github.ahatem.qtranslate.api.ocr.OCRTextRegion> = emptyList(),
         initialLanguage: LanguageCode? = null,
@@ -1254,6 +1254,7 @@ class MainAppFrame(
                     // newer workspace reference.
                     if (ocrWorkspaceDialog === created) ocrWorkspaceDialog = null
                 },
+                translator = ocrTranslator,
             )
             created.applyComponentOrientation(
                 if (localizer.isRtl) ComponentOrientation.RIGHT_TO_LEFT
@@ -1265,7 +1266,6 @@ class MainAppFrame(
         dialog.openImage(
             image = image,
             label = localizer.getString("ocr_workspace.captured_label"),
-            autoTranslate = autoTranslate,
             ocrToken = ocrToken,
             initialText = initialText,
             initialRegions = initialRegions,

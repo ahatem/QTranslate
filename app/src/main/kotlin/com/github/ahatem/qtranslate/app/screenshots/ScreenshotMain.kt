@@ -235,7 +235,7 @@ private class Shots(
             onUi {
                 dialog = com.github.ahatem.qtranslate.ui.swing.ocr.OcrWorkspaceDialog(
                     null, deps.mainStore, deps.settingsStore, deps.localizationManager,
-                    deps.ocrExtractionUseCase, ocrCatalog, {}, {}, {}, {},
+                    deps.ocrExtractionUseCase, ocrCatalog, {}, {}, {}, {}, screenshotOcrTranslator,
                 ).apply { size = Dimension(900, 600); isVisible = true }
             }
             delay(1000)
@@ -253,7 +253,7 @@ private class Shots(
             }
             val bytes = java.io.ByteArrayOutputStream().apply { ImageIO.write(sample, "png", this) }.toByteArray()
             onUi {
-                dialog.openImage(com.github.ahatem.qtranslate.api.ocr.ImageData(bytes, "png", 500, 180), "Sample", false,
+                dialog.openImage(com.github.ahatem.qtranslate.api.ocr.ImageData(bytes, "png", 500, 180), "Sample",
                     "Welcome to QTranslate\nTranslate text from images", listOf(
                         com.github.ahatem.qtranslate.api.ocr.OCRTextRegion("Welcome to QTranslate", 20, 32, 310, 68),
                         com.github.ahatem.qtranslate.api.ocr.OCRTextRegion("Translate text from images", 20, 87, 360, 122),
@@ -322,7 +322,7 @@ private class Shots(
         onUi {
             rtlDialog = com.github.ahatem.qtranslate.ui.swing.ocr.OcrWorkspaceDialog(
                 null, deps.mainStore, deps.settingsStore, deps.localizationManager,
-                deps.ocrExtractionUseCase, ocrCatalog, {}, {}, {}, {},
+                deps.ocrExtractionUseCase, ocrCatalog, {}, {}, {}, {}, screenshotOcrTranslator,
             ).apply {
                 applyComponentOrientation(java.awt.ComponentOrientation.RIGHT_TO_LEFT)
                 size = Dimension(900, 600)
@@ -338,7 +338,7 @@ private class Shots(
         }
         val rtlBytes = java.io.ByteArrayOutputStream().apply { ImageIO.write(rtlSample, "png", this) }.toByteArray()
         onUi {
-            rtlDialog.openImage(com.github.ahatem.qtranslate.api.ocr.ImageData(rtlBytes, "png", 500, 180), "Sample", false,
+            rtlDialog.openImage(com.github.ahatem.qtranslate.api.ocr.ImageData(rtlBytes, "png", 500, 180), "Sample",
                 "Welcome to QTranslate\nTranslate text from images", listOf(
                     com.github.ahatem.qtranslate.api.ocr.OCRTextRegion("Welcome to QTranslate", 20, 32, 310, 68),
                     com.github.ahatem.qtranslate.api.ocr.OCRTextRegion("Translate text from images", 20, 87, 360, 122),
@@ -1358,6 +1358,18 @@ private fun splitsOf(root: Container): List<JSplitPane> {
     }
     return found
 }
+
+/** A fixed sample translation, so OCR Workspace scenes never call a real service. */
+private val screenshotOcrTranslator =
+    com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceTranslator { text, _, _ ->
+        com.github.michaelbull.result.Ok(
+            if (text.startsWith("Welcome to QTranslate")) {
+                "Bienvenue dans QTranslate\nTraduisez le texte des images"
+            } else {
+                text
+            }
+        )
+    }
 
 private suspend fun onUi(block: () -> Unit) {
     val done = java.util.concurrent.CountDownLatch(1)

@@ -244,6 +244,9 @@ fun main(args: Array<String>) = runBlocking {
                     failure = { Result.failure(IllegalStateException(it.message)) }
                 )
             },
+            ocrTranslator    = com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceTranslator { text, source, target ->
+                deps.translateStringUseCase(text, target, source)
+            },
             onApplicationExit = { size, position -> applicationShutdown.requestShutdown(size, position) }
         )
         logger.info("Main window launched")
