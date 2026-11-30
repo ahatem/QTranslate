@@ -181,6 +181,7 @@ class OcrWorkspaceDialog(
         initialRegions: List<OCRTextRegion> = emptyList(),
         initialLanguage: LanguageCode? = null,
         ocrToken: Long? = null,
+        initialError: OcrWorkspaceError? = null,
     ) {
         currentOcrToken = ocrToken
         // Claim input ownership before any decoding. A second open/paste/capture immediately
@@ -202,6 +203,7 @@ class OcrWorkspaceDialog(
                     initialText = initialText,
                     initialRegions = initialRegions,
                     initialLanguage = initialLanguage,
+                    initialError = initialError,
                 )
             }
         }
@@ -298,6 +300,7 @@ class OcrWorkspaceDialog(
         initialText: String? = null,
         initialRegions: List<OCRTextRegion> = emptyList(),
         initialLanguage: LanguageCode? = null,
+        initialError: OcrWorkspaceError? = null,
     ) {
         val accepted = store.completeImageInput(
             token = token,
@@ -307,6 +310,7 @@ class OcrWorkspaceDialog(
             initialText = initialText,
             initialRegions = initialRegions,
             recognizedLanguage = initialLanguage,
+            initialError = initialError,
         )
         if (!accepted) return
 

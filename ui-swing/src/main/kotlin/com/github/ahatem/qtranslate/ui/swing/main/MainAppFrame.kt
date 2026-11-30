@@ -56,7 +56,9 @@ import com.github.ahatem.qtranslate.ui.swing.main.input.QInputPasteInjector
 import com.github.ahatem.qtranslate.ui.swing.main.layout.DockRoomPlanner
 import com.github.ahatem.qtranslate.ui.swing.main.layout.LayoutManager
 import com.github.ahatem.qtranslate.ui.swing.main.menus.*
+import com.github.ahatem.qtranslate.ui.swing.ocr.OcrProgressChip
 import com.github.ahatem.qtranslate.ui.swing.ocr.OcrWorkspaceDialog
+import com.github.ahatem.qtranslate.ui.swing.shared.util.connectedUsableScreenBounds
 import com.github.ahatem.qtranslate.ui.swing.quicktranslate.QuickTranslateDialog
 import com.github.ahatem.qtranslate.ui.swing.quicktranslate.LoadingIndicator
 import com.github.ahatem.qtranslate.ui.swing.quicktranslate.LoadingIndicatorState
@@ -159,6 +161,7 @@ class MainAppFrame(
     }
 
     private var ocrWorkspaceDialog: OcrWorkspaceDialog? = null
+    private var ocrProgressChip: OcrProgressChip? = null
 
     /**
      * True while an OCR-capture restore is being applied. Restoring the frame's
@@ -870,6 +873,7 @@ class MainAppFrame(
                                 initialRegions = event.initialRegions,
                                 initialLanguage = event.initialLanguage,
                                 ocrToken = event.ocrToken,
+                                initialError = event.initialError,
                             )
                         }
                         MainEvent.ShowMainWindow -> {
@@ -1207,6 +1211,7 @@ class MainAppFrame(
         initialRegions: List<com.github.ahatem.qtranslate.api.ocr.OCRTextRegion> = emptyList(),
         initialLanguage: LanguageCode? = null,
         ocrToken: Long? = null,
+        initialError: com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceError? = null,
     ) {
         val extraction = ocrExtractionUseCase
         if (extraction == null) {
@@ -1265,7 +1270,38 @@ class MainAppFrame(
             initialText = initialText,
             initialRegions = initialRegions,
             initialLanguage = initialLanguage,
+            initialError = initialError,
         )
+    }
+
+    /**
+     * Shows "Recognizing text..." beside the capture while an immediate workflow runs. The overlay
+     * has closed and the main window may be hidden, so without this the wait had nothing on
+     * screen. The chip appears only if recognition is still running after a moment, closes as
+     * soon as it ends, and its Cancel stops the workflow and puts the windows back.
+     */
+    private fun showOcrProgress(selectionOnScreen: java.awt.Rectangle, onCancelled: () -> Unit) {
+        ocrProgressChip?.dispose()
+        val chip = OcrProgressChip(
+            text = localizer.getString("ocr_workspace.recognizing"),
+            cancelLabel = localizer.getString("ocr_workspace.cancel"),
+            onCancel = {
+                mainStore.dispatch(MainIntent.CancelOcrWorkflow)
+                onCancelled()
+            },
+        )
+        ocrProgressChip = chip
+        appScope.launch(Dispatchers.Swing) {
+            val finished = withTimeoutOrNull(OCR_PROGRESS_DELAY_MS) {
+                mainStore.state.first { !it.isOcrRecognizing }
+            }
+            if (finished == null && ocrProgressChip === chip) {
+                chip.showNear(selectionOnScreen, connectedUsableScreenBounds())
+                mainStore.state.first { !it.isOcrRecognizing }
+            }
+            if (ocrProgressChip === chip) ocrProgressChip = null
+            chip.dispose()
+        }
     }
 
     private fun copyImageToClipboard(image: ImageData) {
@@ -1342,6 +1378,11 @@ class MainAppFrame(
                         prior?.let { restorePriorCaptureState(it, workspaceToRestore) }
                     },
                     onCapturedImage = onCapturedImage,
+                    onRecognitionStarted = { selectionOnScreen ->
+                        showOcrProgress(selectionOnScreen) {
+                            prior?.let { restorePriorCaptureState(it, workspaceToRestore) }
+                        }
+                    },
                 )
             }
         }
@@ -2220,3 +2261,6 @@ internal fun showsLoadingIndicator(
     popupPending: Boolean,
     isReplacing: Boolean,
 ): Boolean = isReplacing || (isLoading && popupPending)
+
+/** How long recognition may run before the progress chip appears, so a fast result does not flash it. */
+private const val OCR_PROGRESS_DELAY_MS = 250L

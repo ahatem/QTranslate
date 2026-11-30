@@ -94,6 +94,33 @@ class OcrWorkspaceStoreTest {
     }
 
     @Test
+    fun `an image handed over with an error shows it without recognizing again`() = runTest {
+        val ocr = RecordingOcrService()
+        ocr.responder = { Ok(OCRResponse("found with another language")) }
+        val fixture = fixture(this, ocr)
+
+        val token = fixture.store.beginImageInput()!!
+        fixture.store.completeImageInput(
+            token = token,
+            image = fixture.image,
+            label = "capture",
+            autoRun = true,
+            initialError = OcrWorkspaceError.NoText,
+        )
+        advanceUntilIdle()
+
+        val state = fixture.store.state.value
+        assertEquals(OcrWorkspaceError.NoText, state.error)
+        assertTrue(state.hasImage, "the capture is kept for the next attempt")
+        assertTrue(ocr.requests.isEmpty(), "the same engine and language would fail the same way")
+
+        fixture.store.runOcr()
+        advanceUntilIdle()
+        assertEquals("found with another language", fixture.store.state.value.recognizedText)
+        assertNull(fixture.store.state.value.error)
+    }
+
+    @Test
     fun `a provider failure is recoverable and a retry can succeed`() = runTest {
         val ocr = RecordingOcrService()
         ocr.responder = { Err(ServiceError.InvalidResponseError("provider detail")) }

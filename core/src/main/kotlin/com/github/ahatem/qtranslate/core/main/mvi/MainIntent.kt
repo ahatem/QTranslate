@@ -104,6 +104,12 @@ sealed interface MainIntent : UiIntent {
     ) : MainIntent
 
     /**
+     * Stops the OCR workflow that is still recognizing, so it never publishes. Does nothing once
+     * recognition has finished: the result has been shown by then.
+     */
+    data object CancelOcrWorkflow : MainIntent
+
+    /**
      * Existing image-drop/paste route. It always translates but now follows the saved OCR
      * destination preference (Main Window by default, preserving historic behavior).
      */

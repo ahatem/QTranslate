@@ -4,6 +4,7 @@ import com.github.ahatem.qtranslate.api.ocr.ImageData
 import com.github.ahatem.qtranslate.api.ocr.OCRResponse
 import com.github.ahatem.qtranslate.core.ocr.OcrWorkflowCommand
 import com.github.ahatem.qtranslate.core.ocr.resolveOcrWorkflow
+import com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceError
 import com.github.ahatem.qtranslate.core.settings.data.AutoCopyTranslation
 import com.github.ahatem.qtranslate.core.settings.data.OcrPostSelectionAction
 import com.github.ahatem.qtranslate.core.settings.data.OcrSettings
@@ -199,28 +200,129 @@ class OcrWorkflowRoutingTest {
         }
     }
 
+    private class FailureCase(
+        val label: String,
+        val action: OcrPostSelectionAction,
+        val response: suspend () -> com.github.michaelbull.result.Result<OCRResponse, com.github.ahatem.qtranslate.api.plugin.ServiceError>,
+        val error: OcrWorkspaceError,
+    )
+
     @Test
-    fun `a failed OCR translate reveals the main window instead of stranding the user`() = runTest {
+    fun `a failed or empty OCR opens the workspace with the image and the error`() = runTest {
+        val failure = {
+            com.github.michaelbull.result.Err(
+                com.github.ahatem.qtranslate.api.plugin.ServiceError.InvalidResponseError("failed")
+            )
+        }
+        val cases = listOf(
+            FailureCase("translate fails", OcrPostSelectionAction.TRANSLATE, failure, OcrWorkspaceError.Failed("")),
+            FailureCase("copy text fails", OcrPostSelectionAction.COPY_TEXT, failure, OcrWorkspaceError.Failed("")),
+            FailureCase("translate finds no text", OcrPostSelectionAction.TRANSLATE, { Ok(OCRResponse("  ")) }, OcrWorkspaceError.NoText),
+            FailureCase("copy text finds no text", OcrPostSelectionAction.COPY_TEXT, { Ok(OCRResponse("")) }, OcrWorkspaceError.NoText),
+        )
+        for (case in cases) {
+            val fixture = OcrWorkflowFixture(this)
+            try {
+                fixture.ocr.responder = { case.response() }
+
+                fixture.store.dispatch(
+                    MainIntent.OcrWorkflowImage(
+                        image = fixture.image(),
+                        action = case.action,
+                        destinationOverride = OcrTranslationDestination.QUICK_TRANSLATE,
+                    )
+                )
+                advanceUntilIdle()
+
+                // The capture is kept: the user fixes the language or engine instead of capturing again.
+                val open = fixture.events.filterIsInstance<MainEvent.OpenOcrWorkspace>().single()
+                assertEquals(fixture.image(), open.image, case.label)
+                assertFalse(open.autoTranslate, case.label)
+                assertEquals(null, open.initialText, case.label)
+                val error = open.initialError
+                if (case.error is OcrWorkspaceError.Failed) {
+                    assertTrue(error is OcrWorkspaceError.Failed, case.label)
+                } else {
+                    assertEquals(case.error, error, case.label)
+                }
+                assertEquals("", fixture.store.state.value.inputText, case.label)
+                assertFalse(fixture.store.state.value.isQuickTranslateDialogVisible, case.label)
+                assertTrue(fixture.events.filterIsInstance<MainEvent.CopyToClipboard>().isEmpty(), case.label)
+                assertFalse(fixture.store.state.value.isOcrRecognizing, case.label)
+            } finally {
+                fixture.cleanUp()
+            }
+        }
+    }
+
+    @Test
+    fun `recognition progress is reported until the result is published`() = runTest {
         val fixture = OcrWorkflowFixture(this)
         try {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
             fixture.ocr.responder = {
-                com.github.michaelbull.result.Err(
-                    com.github.ahatem.qtranslate.api.plugin.ServiceError.InvalidResponseError("failed")
-                )
+                gate.await()
+                Ok(OCRResponse("text"))
             }
 
             fixture.store.dispatch(
-                MainIntent.OcrWorkflowImage(
-                    image = fixture.image(),
-                    action = OcrPostSelectionAction.TRANSLATE,
-                    destinationOverride = OcrTranslationDestination.QUICK_TRANSLATE,
-                )
+                MainIntent.OcrWorkflowImage(image = fixture.image(), action = OcrPostSelectionAction.COPY_TEXT)
+            )
+            assertTrue(fixture.store.state.value.isOcrRecognizing, "set during dispatch, before any scheduling")
+            runCurrent()
+            assertTrue(fixture.store.state.value.isOcrRecognizing)
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertFalse(fixture.store.state.value.isOcrRecognizing)
+            assertEquals(listOf(MainEvent.CopyToClipboard("text")), fixture.events.filterIsInstance<MainEvent.CopyToClipboard>())
+        } finally {
+            fixture.cleanUp()
+        }
+    }
+
+    @Test
+    fun `cancelling a running recognition drops its result`() = runTest {
+        val fixture = OcrWorkflowFixture(this)
+        try {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            fixture.ocr.responder = {
+                gate.await()
+                Ok(OCRResponse("late text"))
+            }
+            fixture.store.dispatch(
+                MainIntent.OcrWorkflowImage(image = fixture.image(), action = OcrPostSelectionAction.TRANSLATE)
+            )
+            runCurrent()
+
+            fixture.store.dispatch(MainIntent.CancelOcrWorkflow)
+            assertFalse(fixture.store.state.value.isOcrRecognizing)
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals("", fixture.store.state.value.inputText, "a cancelled capture never reaches the input")
+            assertTrue(fixture.translator.received.isEmpty())
+            assertTrue(fixture.events.none { it is MainEvent.OpenOcrWorkspace || it == MainEvent.ShowMainWindow })
+        } finally {
+            fixture.cleanUp()
+        }
+    }
+
+    @Test
+    fun `cancel after recognition leaves the started translation alone`() = runTest {
+        val fixture = OcrWorkflowFixture(this)
+        try {
+            fixture.ocr.responder = { Ok(OCRResponse("done")) }
+            fixture.store.dispatch(
+                MainIntent.OcrWorkflowImage(image = fixture.image(), action = OcrPostSelectionAction.TRANSLATE)
             )
             advanceUntilIdle()
 
-            assertTrue(fixture.events.any { it == MainEvent.ShowMainWindow })
-            assertEquals("", fixture.store.state.value.inputText)
-            assertFalse(fixture.store.state.value.isQuickTranslateDialogVisible)
+            fixture.store.dispatch(MainIntent.CancelOcrWorkflow)
+            advanceUntilIdle()
+
+            assertEquals("t:done", fixture.store.state.value.translatedText)
         } finally {
             fixture.cleanUp()
         }

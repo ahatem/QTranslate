@@ -53,6 +53,11 @@ class SnippingToolDialog(
      * hidden. Normal OCR entry points leave this null.
      */
     private val onCapturedImage: ((BufferedImage) -> Unit)? = null,
+    /**
+     * Called after a Translate or Copy Text workflow has been dispatched, with the selection in
+     * screen coordinates, so the host can show progress beside it while the text is recognized.
+     */
+    private val onRecognitionStarted: ((Rectangle) -> Unit)? = null,
 ) : JDialog(owner, "", true) {
 
     private val definition = settingsStore.state.value.originalConfiguration
@@ -183,6 +188,8 @@ class SnippingToolDialog(
             return
         }
         val imageData = image.toImageData("png")
+        val selectionOnScreen = panel.currentStatePublic?.selection
+            ?.let { Rectangle(it).apply { translate(bounds.x, bounds.y) } }
         mainStore.dispatch(
             MainIntent.OcrWorkflowImage(
                 image = imageData,
@@ -191,6 +198,11 @@ class SnippingToolDialog(
             )
         )
         dispose()
+        if (selectionOnScreen != null &&
+            (action == OcrPostSelectionAction.TRANSLATE || action == OcrPostSelectionAction.COPY_TEXT)
+        ) {
+            onRecognitionStarted?.invoke(selectionOnScreen)
+        }
     }
 
     private fun saveImageToFile(image: BufferedImage): Boolean {

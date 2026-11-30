@@ -4,6 +4,7 @@ import com.github.ahatem.qtranslate.api.language.LanguageCode
 import com.github.ahatem.qtranslate.api.ocr.ImageData
 import com.github.ahatem.qtranslate.api.ocr.OCRTextRegion
 import com.github.ahatem.qtranslate.api.plugin.NotificationType
+import com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceError
 import com.github.ahatem.qtranslate.core.shared.StatusCode
 import com.github.ahatem.qtranslate.core.shared.arch.UiEvent
 import java.io.File
@@ -50,6 +51,11 @@ sealed interface MainEvent : UiEvent {
         val initialLanguage: LanguageCode? = null,
         /** OCR capture identity that opened the workspace, when it came from one. */
         val ocrToken: Long? = null,
+        /**
+         * Why an immediate workflow could not use this image. The workspace shows it beside the
+         * image with ways to fix it, instead of the capture being thrown away.
+         */
+        val initialError: OcrWorkspaceError? = null,
     ) : MainEvent
 
     /** Presents the main window through the canonical show/focus path. */

@@ -31,6 +31,15 @@ sealed interface OcrWorkspaceError {
     data class Failed(val summary: String) : OcrWorkspaceError
 }
 
+/** The workspace error for an extraction outcome, or null when it recognized text. */
+fun OcrExtractionOutcome.workspaceError(): OcrWorkspaceError? = when (this) {
+    is OcrExtractionOutcome.Success -> null
+    OcrExtractionOutcome.NoText -> OcrWorkspaceError.NoText
+    OcrExtractionOutcome.Timeout -> OcrWorkspaceError.Timeout
+    OcrExtractionOutcome.NoService -> OcrWorkspaceError.NoProvider
+    is OcrExtractionOutcome.Failure -> OcrWorkspaceError.Failed(summary)
+}
+
 /** Everything the OCR Workspace renders, excluding the canonical translation workspace state. */
 data class OcrWorkspaceState(
     val image: ImageData? = null,
@@ -204,6 +213,11 @@ class OcrWorkspaceStore(
         initialText: String? = null,
         initialRegions: List<OCRTextRegion> = emptyList(),
         recognizedLanguage: LanguageCode? = null,
+        /**
+         * A recognition error the caller already met with this image. It is shown instead of
+         * running recognition again with the same engine and language.
+         */
+        initialError: OcrWorkspaceError? = null,
     ): Boolean {
         var started: StartedOcr? = null
         synchronized(lock) {
@@ -216,13 +230,13 @@ class OcrWorkspaceStore(
                 recognizedLanguage = if (initialText != null) recognizedLanguage else null,
                 isEdited = false,
                 regions = if (initialText != null) initialRegions else emptyList(),
-                error = null,
+                error = initialError,
                 isRecognizing = false,
                 isLoadingImage = false,
             )
             _state.value = next
             lastGoodState = next
-            if (autoRun && initialText == null) {
+            if (autoRun && initialText == null && initialError == null) {
                 if (next.providerId == null) {
                     // Without a provider the auto-run cannot start. Say so instead of leaving a
                     // fresh image beside a disabled Recognize button and a "Ready" status.
