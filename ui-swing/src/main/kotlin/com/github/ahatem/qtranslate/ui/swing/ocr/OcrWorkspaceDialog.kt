@@ -246,6 +246,21 @@ class OcrWorkspaceDialog(
         }
     }
 
+    /**
+     * Shows the workspace without a capture, then starts [start]: nothing more, the file chooser,
+     * or a paste. The current image, if any, stays until a new one replaces it.
+     */
+    fun present(start: OcrWorkspaceStart) {
+        if (closed) return
+        if (!isVisible) isVisible = true
+        toFront()
+        when (start) {
+            OcrWorkspaceStart.EMPTY -> Unit
+            OcrWorkspaceStart.OPEN_IMAGE -> SwingUtilities.invokeLater { if (!closed) chooseImageFile() }
+            OcrWorkspaceStart.PASTE_IMAGE -> pasteImage()
+        }
+    }
+
     fun isWorkspaceClosed(): Boolean = closed
 
     fun closeWorkspace() {
@@ -1355,3 +1370,6 @@ private class HeadingRow(private val title: JComponent, private val status: JCom
         status?.setBounds(if (ltr) width - statusWidth else 0, 0, statusWidth, height)
     }
 }
+
+/** How the workspace starts when it is opened on its own, without a capture. */
+enum class OcrWorkspaceStart { EMPTY, OPEN_IMAGE, PASTE_IMAGE }

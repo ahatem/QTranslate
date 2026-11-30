@@ -82,6 +82,7 @@ import com.github.ahatem.qtranslate.ui.swing.main.statusbar.StatusBar
 import com.github.ahatem.qtranslate.ui.swing.main.widgets.Action
 import com.github.ahatem.qtranslate.ui.swing.main.widgets.ActionPriority
 import com.github.ahatem.qtranslate.ui.swing.main.widgets.TextActionsState
+import com.github.ahatem.qtranslate.ui.swing.ocr.OcrWorkspaceStart
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.IconManager
 import com.github.ahatem.qtranslate.ui.swing.shared.util.copyToClipboard
 import com.github.ahatem.qtranslate.ui.swing.shared.util.installContentDropHandler
@@ -105,6 +106,8 @@ class MainContentView(
     private val dispatchSettings: (SettingsIntent) -> Unit,
     private val onOpenSnippingTool: (OcrWorkflowCommand) -> Unit,
     private val onOpenOcrSettings: () -> Unit,
+    /** Opens the OCR Workspace without a capture: empty, at the file chooser, or pasting. */
+    private val onOpenOcrWorkspace: (OcrWorkspaceStart) -> Unit = {},
     /**
      * Opens the document translation dialog, with [java.io.File] when one is already chosen --
      * a document pasted into the input pane, for instance.
@@ -132,6 +135,7 @@ class MainContentView(
         onImageTranslate = onOpenSnippingTool,
         onOcrSettings = onOpenOcrSettings,
         onDocumentTranslate = { onOpenDocumentTranslation(null) },
+        onOpenOcrWorkspace = { onOpenOcrWorkspace(it) },
     )
 
     private fun selectService(type: ServiceRole, serviceId: String) {
@@ -714,12 +718,14 @@ class MainContentView(
                             OcrPostSelectionAction.OPEN_WORKSPACE -> "settings_ocr.post_workspace"
                         })),
                         chooseAction = localizer.getString("ocr_workspace.choose_action"),
-                        showActions = localizer.getString("settings_ocr.post_show_actions"),
-                        translate = localizer.getString("screen_capture.translate"),
+                        translate = localizer.getString("ocr_workspace.capture_translate"),
                         translateTooltip = localizer.getString("main_window_history_bar.image_translate_tooltip"),
-                        copyText = localizer.getString("screen_capture.copy_text"),
-                        copyImage = localizer.getString("screen_capture.copy_image"),
-                        workspace = localizer.getString("settings_ocr.post_workspace"),
+                        copyText = localizer.getString("ocr_workspace.capture_copy_text"),
+                        copyImage = localizer.getString("ocr_workspace.capture_copy_image"),
+                        workspace = localizer.getString("ocr_workspace.capture_to_workspace"),
+                        openWorkspace = localizer.getString("ocr_workspace.open_workspace"),
+                        openImage = localizer.getString("ocr_workspace.open_image"),
+                        pasteImage = localizer.getString("ocr_workspace.paste_image"),
                         settings = localizer.getString("ocr_workspace.settings"),
                     ),
                     documentTranslateTooltip = localizer.getString("main_window_history_bar.document_translate_tooltip"),

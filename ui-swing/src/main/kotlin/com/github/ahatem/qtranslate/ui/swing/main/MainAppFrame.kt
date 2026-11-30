@@ -319,6 +319,7 @@ class MainAppFrame(
         dispatchSettings = { settingsStore.dispatch(it) },
         onOpenSnippingTool = { command -> openSnippingTool(command) },
         onOpenOcrSettings = { openSettingsDialog(openToOcr = true) },
+        onOpenOcrWorkspace = { start -> ensureOcrWorkspace()?.present(start) },
         onOpenDocumentTranslation = { file ->
             if (file != null) documentTranslationDialog.openWith(file) else documentTranslationDialog.open()
         },
@@ -1213,13 +1214,27 @@ class MainAppFrame(
         ocrToken: Long? = null,
         initialError: com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceError? = null,
     ) {
+        val dialog = ensureOcrWorkspace() ?: return
+        dialog.openImage(
+            image = image,
+            label = localizer.getString("ocr_workspace.captured_label"),
+            ocrToken = ocrToken,
+            initialText = initialText,
+            initialRegions = initialRegions,
+            initialLanguage = initialLanguage,
+            initialError = initialError,
+        )
+    }
+
+    /** The open OCR Workspace, created when there is none; null when OCR is unavailable. */
+    private fun ensureOcrWorkspace(): OcrWorkspaceDialog? {
         val extraction = ocrExtractionUseCase
         if (extraction == null) {
             logger.warn("OCR Workspace requested without an extraction use case")
-            return
+            return null
         }
         val existing = ocrWorkspaceDialog?.takeIf { !it.isWorkspaceClosed() }
-        val dialog = existing ?: run {
+        return existing ?: run {
             lateinit var created: OcrWorkspaceDialog
             created = OcrWorkspaceDialog(
                 owner = null,
@@ -1263,15 +1278,6 @@ class MainAppFrame(
             ocrWorkspaceDialog = created
             created
         }
-        dialog.openImage(
-            image = image,
-            label = localizer.getString("ocr_workspace.captured_label"),
-            ocrToken = ocrToken,
-            initialText = initialText,
-            initialRegions = initialRegions,
-            initialLanguage = initialLanguage,
-            initialError = initialError,
-        )
     }
 
     /**

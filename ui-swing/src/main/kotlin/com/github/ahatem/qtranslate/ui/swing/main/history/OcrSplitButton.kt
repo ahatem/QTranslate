@@ -5,6 +5,7 @@ import com.formdev.flatlaf.ui.FlatLineBorder
 import com.github.ahatem.qtranslate.core.ocr.OcrWorkflowCommand
 import com.github.ahatem.qtranslate.core.settings.data.Density
 import com.github.ahatem.qtranslate.ui.swing.main.layout.ChromeButtons
+import com.github.ahatem.qtranslate.ui.swing.ocr.OcrWorkspaceStart
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.IconSet
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.Icons
 import com.github.ahatem.qtranslate.ui.swing.shared.util.applyForegroundColorFilter
@@ -25,10 +26,14 @@ import javax.swing.JSeparator
 import javax.swing.SwingConstants
 import javax.swing.UIManager
 
-/** Main window entry point. Resolution of DEFAULT remains with the OCR workflow. */
+/**
+ * Main window entry point. Resolution of DEFAULT remains with the OCR workflow. The menu names
+ * what each capture does with the region, then offers the workspace without a capture.
+ */
 internal class OcrSplitButton(
     private val dispatch: (OcrWorkflowCommand) -> Unit,
     private val openSettings: () -> Unit,
+    private val openWorkspace: (OcrWorkspaceStart) -> Unit = {},
 ) : JPanel(BorderLayout()) {
     internal val primary = FlatButton().apply {
         text = "OCR"
@@ -131,8 +136,9 @@ internal class OcrSplitButton(
 
     internal fun menu(): JPopupMenu = JPopupMenu().apply {
         val text = requireNotNull(labels)
+        // The action toolbar is the default's business, not an entry here: every item does one
+        // thing, and the primary button already shows the toolbar when that is the default.
         listOf(
-            text.showActions to OcrWorkflowCommand.SHOW_ACTIONS,
             text.translate to OcrWorkflowCommand.TRANSLATE,
             text.copyText to OcrWorkflowCommand.COPY_TEXT,
             text.copyImage to OcrWorkflowCommand.COPY_IMAGE,
@@ -144,6 +150,14 @@ internal class OcrSplitButton(
             })
         }
         addSeparator()
+        listOf(
+            text.openWorkspace to OcrWorkspaceStart.EMPTY,
+            text.openImage to OcrWorkspaceStart.OPEN_IMAGE,
+            text.pasteImage to OcrWorkspaceStart.PASTE_IMAGE,
+        ).forEach { (label, start) ->
+            add(JMenuItem(label).apply { addActionListener { openWorkspace(start) } })
+        }
+        addSeparator()
         add(JMenuItem(text.settings).apply { addActionListener { openSettings() } })
     }
 }
@@ -151,11 +165,13 @@ internal class OcrSplitButton(
 data class OcrSplitLabels(
     val defaultTooltip: String,
     val chooseAction: String,
-    val showActions: String,
     val translate: String,
     val translateTooltip: String,
     val copyText: String,
     val copyImage: String,
     val workspace: String,
+    val openWorkspace: String,
+    val openImage: String,
+    val pasteImage: String,
     val settings: String,
 )

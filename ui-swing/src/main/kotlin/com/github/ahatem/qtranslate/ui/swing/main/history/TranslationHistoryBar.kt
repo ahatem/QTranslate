@@ -4,6 +4,7 @@ import com.github.ahatem.qtranslate.core.ocr.OcrWorkflowCommand
 import com.github.ahatem.qtranslate.core.settings.data.Density
 import com.github.ahatem.qtranslate.ui.swing.main.layout.ChromeButtons
 import com.github.ahatem.qtranslate.ui.swing.main.layout.DensityAware
+import com.github.ahatem.qtranslate.ui.swing.ocr.OcrWorkspaceStart
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.IconManager
 import com.github.ahatem.qtranslate.ui.swing.shared.util.createButtonWithIcon
 import com.github.ahatem.qtranslate.ui.swing.shared.widgets.Renderable
@@ -25,11 +26,12 @@ class TranslationHistoryBar(
     private val onImageTranslate: (OcrWorkflowCommand) -> Unit,
     private val onOcrSettings: () -> Unit,
     private val onDocumentTranslate: () -> Unit,
+    private val onOpenOcrWorkspace: (OcrWorkspaceStart) -> Unit = {},
 ) : JPanel(BorderLayout()), Renderable<TranslationHistoryBarState>, DensityAware {
 
     private val backwardButton = createButtonWithIcon(iconManager, Icons.NAV_BACK, 16)
     private val forwardButton = createButtonWithIcon(iconManager, Icons.NAV_FORWARD, 16)
-    private val imageTranslateButton = OcrSplitButton(onImageTranslate, onOcrSettings)
+    private val imageTranslateButton = OcrSplitButton(onImageTranslate, onOcrSettings, onOpenOcrWorkspace)
     private val documentTranslateButton = createButtonWithIcon(iconManager, Icons.DOCUMENT, 16)
 
     private val statusLabel = JLabel().apply {
