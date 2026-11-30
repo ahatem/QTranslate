@@ -309,7 +309,8 @@ private class Shots(
             if (label == "hidpi") {
                 onUi {
                     val panes = descendants(dialog).filterIsInstance<JScrollPane>()
-                    val textPane = panes.first { it.viewport.view is JPanel && (it.viewport.view as JPanel).layout is java.awt.GridLayout }
+                    // The text column: both sections in a grid, with the "Open in" row under it.
+                    val textPane = panes.first { pane -> pane.viewport.view is javax.swing.Scrollable && pane.viewport.view is JPanel }
                     textPane.verticalScrollBar.value = textPane.verticalScrollBar.maximum
                 }
                 write("ocr-small-hidpi-scrolled", paintAfterLayout("ocr-small-hidpi-scrolled", dialog.rootPane))

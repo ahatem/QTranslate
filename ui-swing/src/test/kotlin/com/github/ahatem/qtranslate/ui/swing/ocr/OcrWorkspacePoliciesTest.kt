@@ -23,25 +23,22 @@ class OcrWorkspacePoliciesTest {
     private val ready = OcrWorkspaceState(providers = listOf(provider), providerId = "ocr", image = image)
 
     @Test
-    fun `a missing provider is explained with a way to fix it before and after an image arrives`() {
+    fun `a missing provider is explained before and after an image arrives`() {
         val beforeImage = ocrStatus(OcrWorkspaceState())
         assertEquals("ocr_workspace.no_provider", beforeImage.key)
-        assertEquals(OcrStatusAction.OPEN_SETTINGS, beforeImage.action)
         assertNotEquals(OcrStatusTone.ERROR, beforeImage.tone, "nothing has failed yet")
 
         val afterImage = ocrStatus(OcrWorkspaceState(image = image, error = OcrWorkspaceError.NoProvider))
         assertEquals("ocr_workspace.no_provider", afterImage.key)
-        assertEquals(OcrStatusAction.OPEN_SETTINGS, afterImage.action)
         assertEquals(OcrStatusTone.ERROR, afterImage.tone)
     }
 
     @Test
-    fun `work in flight outranks errors and other failures offer no settings action`() {
+    fun `work in flight outranks errors`() {
         assertEquals(OcrStatusTone.BUSY, ocrStatus(ready.copy(isRecognizing = true, error = OcrWorkspaceError.Timeout)).tone)
         assertEquals("ocr_workspace.loading_image", ocrStatus(OcrWorkspaceState(isLoadingImage = true)).key)
         val failed = ocrStatus(ready.copy(error = OcrWorkspaceError.Failed("detail")))
         assertEquals("ocr_workspace.recognition_failed", failed.key)
-        assertEquals(OcrStatusAction.NONE, failed.action)
         assertEquals("ocr_workspace.no_text_found", ocrStatus(ready.copy(error = OcrWorkspaceError.NoText)).key)
     }
 
@@ -59,9 +56,9 @@ class OcrWorkspacePoliciesTest {
 
     @Test
     fun `escape stops recognition, then this window's translation, and only then closes`() {
-        assertEquals(OcrEscapeAction.CANCEL_RECOGNITION, resolveOcrEscape(isRecognizing = true, isTranslatingHere = true))
-        assertEquals(OcrEscapeAction.CANCEL_TRANSLATION, resolveOcrEscape(isRecognizing = false, isTranslatingHere = true))
-        assertEquals(OcrEscapeAction.CLOSE, resolveOcrEscape(isRecognizing = false, isTranslatingHere = false))
+        assertEquals(OcrEscapeAction.CANCEL_RECOGNITION, resolveOcrEscape(isRecognizing = true, isTranslating = true))
+        assertEquals(OcrEscapeAction.CANCEL_TRANSLATION, resolveOcrEscape(isRecognizing = false, isTranslating = true))
+        assertEquals(OcrEscapeAction.CLOSE, resolveOcrEscape(isRecognizing = false, isTranslating = false))
     }
 
     @Test
@@ -91,5 +88,93 @@ class OcrWorkspacePoliciesTest {
         assertTrue(tooltip.startsWith("Recognize ("), tooltip)
         assertTrue(tooltip.endsWith("+${KeyEvent.getKeyText(KeyEvent.VK_R)})"), tooltip)
         assertEquals("Fit (${KeyEvent.getKeyText(KeyEvent.VK_F1)})", withShortcut("Fit", KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0)))
+    }
+
+    private val second = provider.copy(id = "second", name = "Second")
+
+    @Test
+    fun `no text found offers another language and service only when there is one`() {
+        val single = ocrBanner(ready.copy(error = OcrWorkspaceError.NoText))!!
+        assertEquals("ocr_workspace.no_text_found", single.key)
+        assertEquals(OcrStatusTone.ERROR, single.tone)
+        assertEquals(emptyList<OcrFix>(), single.fixes, "one service with one language has nothing to switch to")
+
+        val choices = ocrBanner(
+            ready.copy(
+                error = OcrWorkspaceError.NoText,
+                providers = listOf(provider, second),
+                languages = listOf(LanguageCode.ENGLISH, LanguageCode.JAPANESE),
+            )
+        )!!
+        assertEquals(listOf(OcrFix.CHANGE_LANGUAGE, OcrFix.CHANGE_SERVICE), choices.fixes)
+    }
+
+    @Test
+    fun `a failed or timed out recognition can be tried again`() {
+        val failed = ocrBanner(ready.copy(error = OcrWorkspaceError.Failed("detail"), providers = listOf(provider, second)))!!
+        assertEquals("ocr_workspace.recognition_failed", failed.key)
+        assertEquals(listOf(OcrFix.TRY_AGAIN, OcrFix.CHANGE_SERVICE), failed.fixes)
+        assertEquals(listOf(OcrFix.TRY_AGAIN), ocrBanner(ready.copy(error = OcrWorkspaceError.Timeout))!!.fixes)
+    }
+
+    @Test
+    fun `a missing service points to settings before and after an image arrives`() {
+        val before = ocrBanner(OcrWorkspaceState())!!
+        assertEquals("ocr_workspace.no_provider", before.key)
+        assertEquals(OcrStatusTone.MUTED, before.tone, "nothing has failed yet")
+        assertEquals(listOf(OcrFix.OPEN_SETTINGS), before.fixes)
+
+        val after = ocrBanner(OcrWorkspaceState(image = image, error = OcrWorkspaceError.NoProvider))!!
+        assertEquals(OcrStatusTone.ERROR, after.tone)
+        assertEquals(listOf(OcrFix.OPEN_SETTINGS), after.fixes)
+    }
+
+    @Test
+    fun `edits waiting for a re-run are offered one and work in flight shows no banner`() {
+        val offer = ocrBanner(ready.copy(recognizedText = "edited", isEdited = true, recognizeAgainOffered = true))!!
+        assertEquals("ocr_workspace.recognize_again_offer", offer.key)
+        assertEquals(listOf(OcrFix.RECOGNIZE_AGAIN), offer.fixes)
+
+        assertNull(ocrBanner(ready.copy(isRecognizing = true, error = OcrWorkspaceError.NoText)))
+        assertNull(ocrBanner(OcrWorkspaceState(isLoadingImage = true)))
+        assertNull(ocrBanner(ready.copy(recognizedText = "text")))
+        assertEquals("ocr_workspace.clipboard_empty", ocrBanner(ready.copy(error = OcrWorkspaceError.ClipboardEmpty))!!.key)
+    }
+
+    @Test
+    fun `progress over the image names what is happening`() {
+        assertEquals("ocr_workspace.loading_image", ocrBusyKey(OcrWorkspaceState(isLoadingImage = true)))
+        assertEquals("ocr_workspace.recognizing", ocrBusyKey(ready.copy(isRecognizing = true)))
+        assertNull(ocrBusyKey(ready))
+    }
+
+    @Test
+    fun `without an image the work area stays hidden`() {
+        assertFalse(ocrShowsWorkArea(OcrWorkspaceState()))
+        assertFalse(ocrShowsWorkArea(OcrWorkspaceState(error = OcrWorkspaceError.ClipboardEmpty)))
+        assertTrue(ocrShowsWorkArea(OcrWorkspaceState(isLoadingImage = true)))
+        assertTrue(ocrShowsWorkArea(ready))
+    }
+
+    @Test
+    fun `the translation box says what is happening and only a finished translation can be copied`() {
+        val translating = ocrTranslationView(ready.copy(recognizedText = "a", isTranslating = true))
+        assertEquals("ocr_workspace.translating", translating.messageKey)
+        assertFalse(translating.hasTranslation)
+
+        val updating = ocrTranslationView(ready.copy(recognizedText = "ab", translatedText = "x", isTranslating = true))
+        assertEquals("x", updating.text)
+        assertTrue(updating.dimmed, "the old translation stays readable while the new one comes")
+        assertFalse(updating.hasTranslation)
+
+        val failed = ocrTranslationView(ready.copy(recognizedText = "a", translationFailed = true))
+        assertEquals("ocr_workspace.translation_failed", failed.messageKey)
+        assertTrue(failed.isError)
+        assertTrue(failed.canRetry)
+        assertFalse(failed.hasTranslation)
+
+        val done = ocrTranslationView(ready.copy(recognizedText = "a", translatedText = "b"))
+        assertTrue(done.hasTranslation)
+        assertNull(done.messageKey)
     }
 }

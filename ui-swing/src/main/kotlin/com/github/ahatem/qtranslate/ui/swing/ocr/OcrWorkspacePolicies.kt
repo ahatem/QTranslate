@@ -13,15 +13,11 @@ import javax.swing.KeyStroke
 
 internal enum class OcrStatusTone { MUTED, BUSY, ERROR }
 
-/** The fix the status line offers next to its message, if any. */
-internal enum class OcrStatusAction { NONE, OPEN_SETTINGS }
-
 /** One status line: a localization key, an optional language argument and how to present it. */
 internal data class OcrStatus(
     val key: String,
     val language: LanguageCode? = null,
     val tone: OcrStatusTone = OcrStatusTone.MUTED,
-    val action: OcrStatusAction = OcrStatusAction.NONE,
 )
 
 /** The localization key that explains [error] in the workspace. */
@@ -41,13 +37,9 @@ internal fun ocrStatus(state: OcrWorkspaceState): OcrStatus {
     return when {
         state.isLoadingImage -> OcrStatus("ocr_workspace.loading_image", tone = OcrStatusTone.BUSY)
         state.isRecognizing -> OcrStatus("ocr_workspace.recognizing", tone = OcrStatusTone.BUSY)
-        error != null -> OcrStatus(
-            key = ocrErrorKey(error),
-            tone = OcrStatusTone.ERROR,
-            action = if (error == OcrWorkspaceError.NoProvider) OcrStatusAction.OPEN_SETTINGS else OcrStatusAction.NONE,
-        )
+        error != null -> OcrStatus(key = ocrErrorKey(error), tone = OcrStatusTone.ERROR)
         // Say it before the first image arrives, not after the user has captured one.
-        state.needsProvider -> OcrStatus("ocr_workspace.no_provider", action = OcrStatusAction.OPEN_SETTINGS)
+        state.needsProvider -> OcrStatus("ocr_workspace.no_provider")
         state.isEdited && state.hasText -> OcrStatus("ocr_workspace.edited")
         state.hasText -> state.recognizedLanguage
             ?.takeIf { it != LanguageCode.AUTO }
@@ -58,12 +50,93 @@ internal fun ocrStatus(state: OcrWorkspaceState): OcrStatus {
     }
 }
 
+/** A way out of a problem, offered as a button beside the message that names it. */
+internal enum class OcrFix { TRY_AGAIN, RECOGNIZE_AGAIN, CHANGE_LANGUAGE, CHANGE_SERVICE, OPEN_SETTINGS }
+
+/** The message shown above the workspace content, with the fixes that apply to it. */
+internal data class OcrBanner(
+    val key: String,
+    val tone: OcrStatusTone,
+    val fixes: List<OcrFix> = emptyList(),
+)
+
+/**
+ * What the banner says for [state], or null when there is nothing to fix. Work in flight has no
+ * banner: the image shows the progress instead. A fix is offered only when it can help, so a
+ * single service never offers "Change service".
+ */
+internal fun ocrBanner(state: OcrWorkspaceState): OcrBanner? {
+    if (state.isLoadingImage || state.isRecognizing) return null
+    val changeService = OcrFix.CHANGE_SERVICE.takeIf { state.providers.size > 1 }
+    val changeLanguage = OcrFix.CHANGE_LANGUAGE.takeIf { state.languages.size > 1 }
+    return when (val error = state.error) {
+        OcrWorkspaceError.NoProvider ->
+            OcrBanner("ocr_workspace.no_provider", OcrStatusTone.ERROR, listOf(OcrFix.OPEN_SETTINGS))
+        OcrWorkspaceError.NoText ->
+            OcrBanner("ocr_workspace.no_text_found", OcrStatusTone.ERROR, listOfNotNull(changeLanguage, changeService))
+        OcrWorkspaceError.Timeout, is OcrWorkspaceError.Failed ->
+            OcrBanner(ocrErrorKey(error), OcrStatusTone.ERROR, listOfNotNull(OcrFix.TRY_AGAIN, changeService))
+        OcrWorkspaceError.NoImage, OcrWorkspaceError.ImageOpenFailed, OcrWorkspaceError.ClipboardEmpty ->
+            OcrBanner(ocrErrorKey(error), OcrStatusTone.ERROR)
+        null -> when {
+            // Said before the first image arrives, so nobody captures only to find this out.
+            state.needsProvider ->
+                OcrBanner("ocr_workspace.no_provider", OcrStatusTone.MUTED, listOf(OcrFix.OPEN_SETTINGS))
+            state.recognizeAgainOffered ->
+                OcrBanner("ocr_workspace.recognize_again_offer", OcrStatusTone.MUTED, listOf(OcrFix.RECOGNIZE_AGAIN))
+            else -> null
+        }
+    }
+}
+
+/** The progress shown over the image while it loads or is recognized, or null when idle. */
+internal fun ocrBusyKey(state: OcrWorkspaceState): String? = when {
+    state.isLoadingImage -> "ocr_workspace.loading_image"
+    state.isRecognizing -> "ocr_workspace.recognizing"
+    else -> null
+}
+
+/**
+ * Whether the image and text columns are shown. Without an image the window is one drop target
+ * with Capture, Open and Paste, instead of a column of disabled controls beside empty boxes.
+ */
+internal fun ocrShowsWorkArea(state: OcrWorkspaceState): Boolean =
+    state.hasImage || state.isLoadingImage || state.hasText
+
+/**
+ * What the translation box shows. [messageKey] replaces the text while there is no translation
+ * to show; [dimmed] marks a translation that is being replaced by a newer one.
+ */
+internal data class OcrTranslationView(
+    val text: String,
+    val messageKey: String? = null,
+    val isError: Boolean = false,
+    val dimmed: Boolean = false,
+    val canRetry: Boolean = false,
+) {
+    /** Only a finished translation can be copied or spoken. */
+    val hasTranslation: Boolean get() = messageKey == null && !dimmed && text.isNotBlank()
+}
+
+internal fun ocrTranslationView(state: OcrWorkspaceState): OcrTranslationView = when {
+    state.translationFailed -> OcrTranslationView(
+        text = "",
+        messageKey = "ocr_workspace.translation_failed",
+        isError = true,
+        canRetry = state.hasText,
+    )
+    state.isTranslating && state.translatedText.isBlank() ->
+        OcrTranslationView(text = "", messageKey = "ocr_workspace.translating")
+    state.isTranslating -> OcrTranslationView(text = state.translatedText, dimmed = true)
+    else -> OcrTranslationView(text = state.translatedText)
+}
+
 /** What Escape does, most specific first: it stops work before it closes the window. */
 internal enum class OcrEscapeAction { CANCEL_RECOGNITION, CANCEL_TRANSLATION, CLOSE }
 
-internal fun resolveOcrEscape(isRecognizing: Boolean, isTranslatingHere: Boolean): OcrEscapeAction = when {
+internal fun resolveOcrEscape(isRecognizing: Boolean, isTranslating: Boolean): OcrEscapeAction = when {
     isRecognizing -> OcrEscapeAction.CANCEL_RECOGNITION
-    isTranslatingHere -> OcrEscapeAction.CANCEL_TRANSLATION
+    isTranslating -> OcrEscapeAction.CANCEL_TRANSLATION
     else -> OcrEscapeAction.CLOSE
 }
 

@@ -101,17 +101,30 @@ class OcrWorkspaceDialog(
 
     private val imagePanel = OcrImagePanel()
     private val imageScroll = JScrollPane(imagePanel)
-    private val imageCards = JPanel(CardLayout())
+    /** "empty" (one drop target) until there is an image, then "work" (image beside text). */
+    private val contentCards = JPanel(CardLayout())
     private lateinit var imageControls: JPanel
     private val providerCombo = JComboBox<OcrProviderInfo>()
     private val languageCombo = JComboBox<LanguageCode>()
-    private val recognizeButton = JButton()
-    private val cancelRecognitionButton = JButton()
-    private val statusLabel = JLabel(" ")
-    private val infoLabel = JLabel(" ")
-    private val busySpinner = com.github.ahatem.qtranslate.ui.swing.shared.widgets.LoadingSpinner().apply {
-        isVisible = false
-    }
+    /** Recognized language, edited or recognizing, beside the text heading. */
+    private val textStatusLabel = JLabel(" ")
+    private val busySpinner = com.github.ahatem.qtranslate.ui.swing.shared.widgets.LoadingSpinner()
+    private val busyLabel = JLabel(" ")
+    private val cancelBusyButton = JButton()
+    /** "Recognizing text..." with Cancel, floating over the image while it is busy. */
+    private lateinit var busyCard: JPanel
+    private val bannerLabel = JLabel(" ")
+    private val bannerFixes = JPanel(FlowLayout(FlowLayout.TRAILING, UIScale.scale(4), 0))
+    private val bannerPanel = JPanel(BorderLayout(UIScale.scale(8), 0))
+    private val retryTranslationButton = JButton()
+    private val openInMainButton = JButton()
+    private val moreDestinationsButton = JButton()
+    /** A short-lived message, such as "Image saved.", shown in the banner instead of the state's. */
+    private var notice: Pair<String, Boolean>? = null
+    private val noticeTimer = Timer(NOTICE_MILLIS) {
+        notice = null
+        lastOcrState?.let(::renderBanner)
+    }.apply { isRepeats = false }
     /**
      * Fixed width so 67% / 100% / 200% do not make the floating bar jump sideways, with the
      * height the look and feel computes for the current text. Freezing the whole preferred size
@@ -122,14 +135,12 @@ class OcrWorkspaceDialog(
         override fun getMinimumSize(): Dimension = preferredSize
         override fun getMaximumSize(): Dimension = preferredSize
     }
-    private val statusActionButton = JButton()
     private val annotationsCheck = JCheckBox()
     private val ocrTextArea = HintTextArea()
     private val translationArea = HintTextArea()
     private val sourceCombo = JComboBox<LanguageCode>()
     private val targetCombo = JComboBox<LanguageCode>()
     private val swapButton = JButton("⇄")
-    private val translateButton = JButton()
     private val copyOcrButton = JButton()
     private val copyTranslationButton = JButton()
     private val listenOcrButton = JButton()
@@ -254,6 +265,7 @@ class OcrWorkspaceDialog(
         shutdownComplete = true
         closed = true
         busySpinner.isRunning = false
+        noticeTimer.stop()
         store.close()
         scope.cancel()
     }
@@ -272,7 +284,7 @@ class OcrWorkspaceDialog(
         if (store.failImageInput(token, error)) {
             imagePanel.setImage(lastGoodPanelImage)
             lastGoodPanelImage?.let { imagePanel.fitToWindow(imageScroll.viewport.extentSize) }
-            flashStatus(errorText(error), isError = true)
+            showNotice(errorText(error), isError = true)
             updateInfo()
         }
     }
@@ -323,7 +335,10 @@ class OcrWorkspaceDialog(
         contentPane.layout = BorderLayout()
         contentPane.add(JPanel(BorderLayout()).apply {
             add(buildAcquisitionBar(), BorderLayout.CENTER)
-            add(JSeparator(), BorderLayout.SOUTH)
+            add(JPanel(BorderLayout()).apply {
+                add(JSeparator(), BorderLayout.NORTH)
+                add(buildBanner(), BorderLayout.CENTER)
+            }, BorderLayout.SOUTH)
         }, BorderLayout.NORTH)
         val split = MirroredSplitPane(JSplitPane.HORIZONTAL_SPLIT, true, buildImageSide(), buildTextSide()).apply {
             leadingResizeWeight = 0.46
@@ -335,11 +350,56 @@ class OcrWorkspaceDialog(
             clearBorder()
             setLeadingProportion(0.46)
         }
-        contentPane.add(split, BorderLayout.CENTER)
-        contentPane.add(JPanel(BorderLayout()).apply {
-            add(JSeparator(), BorderLayout.NORTH)
-            add(buildBottomBar(), BorderLayout.CENTER)
-        }, BorderLayout.SOUTH)
+        contentCards.add(buildEmptyState(), "empty")
+        contentCards.add(split, "work")
+        (contentCards.layout as CardLayout).show(contentCards, "empty")
+        contentPane.add(contentCards, BorderLayout.CENTER)
+    }
+
+    /**
+     * The message about the current problem and the buttons that fix it, right under the header.
+     * Hidden whenever there is nothing to say; there is no status bar to hunt through.
+     */
+    private fun buildBanner(): JPanel {
+        bannerFixes.isOpaque = false
+        bannerLabel.border = BorderFactory.createEmptyBorder(0, UIScale.scale(4), 0, 0)
+        return bannerPanel.apply {
+            border = BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, UIManager.getColor("Component.borderColor") ?: Color.GRAY),
+                BorderFactory.createEmptyBorder(UIScale.scale(4), UIScale.scale(8), UIScale.scale(4), UIScale.scale(6)),
+            )
+            add(bannerLabel, BorderLayout.CENTER)
+            add(bannerFixes, BorderLayout.LINE_END)
+            isVisible = false
+        }
+    }
+
+    /** The engine and recognition language, side by side in the header. */
+    private fun buildEnginePicker(): JPanel {
+        providerCombo.renderer = object : DefaultListCellRenderer() {
+            override fun getListCellRendererComponent(list: JList<*>?, value: Any?, index: Int, selected: Boolean, focused: Boolean): Component =
+                super.getListCellRendererComponent(list, (value as? OcrProviderInfo)?.name ?: localizer.getString("settings_ocr.provider_automatic"), index, selected, focused)
+        }
+        languageCombo.renderer = languageRenderer()
+        providerCombo.toolTipText = localizer.getString("ocr_workspace.provider")
+        providerCombo.accessibleContext.accessibleName = providerCombo.toolTipText
+        languageCombo.toolTipText = localizer.getString("ocr_workspace.language")
+        languageCombo.accessibleContext.accessibleName = languageCombo.toolTipText
+        // Readable names without letting a long one push Capture, Open and Paste away. The
+        // grid shares a narrower width evenly when the header has to give some up.
+        // The dialog has no font of its own yet while it is being built.
+        val comboWidth = (providerCombo.font ?: UIManager.getFont("Label.font"))
+            ?.let { providerCombo.getFontMetrics(it).height * 8 } ?: UIScale.scale(128)
+        for (combo in listOf(providerCombo, languageCombo)) {
+            combo.prototypeDisplayValue = null
+            combo.preferredSize = Dimension(comboWidth, combo.preferredSize.height)
+            combo.minimumSize = Dimension(comboWidth / 2, combo.preferredSize.height)
+        }
+        return JPanel(GridLayout(1, 2, UIScale.scale(4), 0)).apply {
+            isOpaque = false
+            add(providerCombo)
+            add(languageCombo)
+        }
     }
 
     private fun buildAcquisitionBar(): JPanel {
@@ -353,6 +413,7 @@ class OcrWorkspaceDialog(
                 settings = localizer.getString("ocr_workspace.settings"),
                 more = localizer.getString("screen_capture.more_actions"),
             ), onCaptureRequested, ::chooseImageFile, ::pasteImage, ::copyCurrentImage, ::saveCurrentImage, onOpenSettings,
+            trailing = buildEnginePicker(),
         )
         acquisitionBar.open.toolTipText = withShortcut(acquisitionBar.open.text, shortcutStroke(KeyEvent.VK_O))
         acquisitionBar.paste.toolTipText = withShortcut(acquisitionBar.paste.text, shortcutStroke(KeyEvent.VK_V))
@@ -405,47 +466,22 @@ class OcrWorkspaceDialog(
         }
         imageControls = zoom
         imageControls.isVisible = false
-        val empty = object : JPanel(GridBagLayout()) {
-            override fun updateUI() {
-                super.updateUI()
-                background = UIManager.getColor("TextArea.background") ?: UIManager.getColor("Panel.background")
+        cancelBusyButton.text = localizer.getString("ocr_workspace.cancel")
+        cancelBusyButton.toolTipText = withShortcut(cancelBusyButton.text, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0))
+        cancelBusyButton.putClientProperty("JButton.buttonType", "toolBarButton")
+        cancelBusyButton.isRequestFocusEnabled = false
+        val spinnerSize = UIScale.scale(16)
+        busySpinner.preferredSize = Dimension(spinnerSize, spinnerSize)
+        busyCard = JPanel(FlowLayout(FlowLayout.CENTER, UIScale.scale(8), UIScale.scale(6))).apply {
+            add(busySpinner); add(busyLabel); add(cancelBusyButton)
+            isOpaque = true
+            border = object : FlatLineBorder(Insets(2, 6, 2, 2), null, 1f, -1) {
+                override fun getLineColor() = UIManager.getColor("Component.borderColor") ?: Color.GRAY
+                override fun getArc(): Int = UIManager.getInt("Button.arc")
             }
-        }.apply {
-            val c = GridBagConstraints().apply { gridx = 0; fill = GridBagConstraints.NONE; anchor = GridBagConstraints.CENTER }
-            add(JLabel(IconSet.load(Icons.OCR, 28, 28)).apply {
-                foreground = UIManager.getColor("Label.disabledForeground")
-            }, c)
-            c.gridy = 1; c.insets = Insets(8, 12, 2, 12)
-            add(JLabel(localizer.getString("ocr_workspace.empty_title")).apply {
-                font = font.deriveFont(Font.BOLD)
-                border = BorderFactory.createEmptyBorder(0, 8, 0, 8)
-            }, c)
-            c.gridy = 2; c.insets = Insets(4, 0, 0, 0)
-            add(actionButton("ocr_workspace.capture") { onCaptureRequested() }, c)
-            c.gridy = 3; c.insets = Insets(14, 12, 2, 12)
-            add(JLabel(localizer.getString("ocr_workspace.empty_hint")).apply {
-                foreground = UIManager.getColor("Label.disabledForeground")
-                border = BorderFactory.createEmptyBorder(0, 8, 0, 8)
-            }, c)
-            // The hint names two actions, so offer them here instead of only in the toolbar.
-            c.gridy = 4; c.insets = Insets(0, 0, 0, 0)
-            add(JPanel(FlowLayout(FlowLayout.CENTER, UIScale.scale(4), 0)).apply {
-                isOpaque = false
-                add(actionButton("ocr_workspace.open_image") { chooseImageFile() }.apply {
-                    putClientProperty("JButton.buttonType", "toolBarButton")
-                    toolTipText = withShortcut(text, shortcutStroke(KeyEvent.VK_O))
-                })
-                add(actionButton("ocr_workspace.paste_image") { pasteImage() }.apply {
-                    putClientProperty("JButton.buttonType", "toolBarButton")
-                    toolTipText = withShortcut(text, shortcutStroke(KeyEvent.VK_V))
-                })
-            }, c)
-            // Dropping a file works where the hint is shown, not only once an image exists.
-            transferHandler = imagePanel.transferHandler
+            background = UIManager.getColor("Panel.background") ?: Color.DARK_GRAY
+            isVisible = false
         }
-        imageCards.add(imageScroll, "image")
-        imageCards.add(empty, "empty")
-        (imageCards.layout as CardLayout).show(imageCards, "empty")
 
         // The zoom controls float in the bottom centre *over the image*
         // instead of taking a strip underneath it. A layered pane with
@@ -456,14 +492,22 @@ class OcrWorkspaceDialog(
         val overlay = object : JLayeredPane() {
             init {
                 isOpaque = false
-                add(imageCards)
+                add(imageScroll)
                 add(zoom)
-                setLayer(imageCards, JLayeredPane.DEFAULT_LAYER)
+                add(busyCard)
+                setLayer(imageScroll, JLayeredPane.DEFAULT_LAYER)
                 setLayer(zoom, JLayeredPane.POPUP_LAYER)
+                setLayer(busyCard, JLayeredPane.POPUP_LAYER)
             }
 
             override fun doLayout() {
-                imageCards.setBounds(0, 0, width, height)
+                imageScroll.setBounds(0, 0, width, height)
+                if (busyCard.isVisible) {
+                    val card = busyCard.preferredSize
+                    val cardWidth = card.width.coerceAtMost(width)
+                    // Near the top, so the middle of the image stays readable while it is read.
+                    busyCard.setBounds((width - cardWidth) / 2, UIScale.scale(12), cardWidth, card.height)
+                }
                 if (!zoom.isVisible) return
                 val margin = UIScale.scale(8)
                 val available = width - 2 * margin
@@ -502,8 +546,57 @@ class OcrWorkspaceDialog(
         }
     }
 
+    /**
+     * The whole window before an image arrives: one drop target with Capture, Open and Paste.
+     * The text column joins only once there is something to show in it.
+     */
+    private fun buildEmptyState(): JPanel = object : JPanel(GridBagLayout()) {
+        override fun updateUI() {
+            super.updateUI()
+            background = UIManager.getColor("TextArea.background") ?: UIManager.getColor("Panel.background")
+        }
+    }.apply {
+        val c = GridBagConstraints().apply { gridx = 0; fill = GridBagConstraints.NONE; anchor = GridBagConstraints.CENTER }
+        add(JLabel(IconSet.load(Icons.OCR, 28, 28)).apply {
+            foreground = UIManager.getColor("Label.disabledForeground")
+        }, c)
+        c.gridy = 1; c.insets = Insets(8, 12, 2, 12)
+        add(JLabel(localizer.getString("ocr_workspace.empty_title")).apply {
+            font = font.deriveFont(Font.BOLD)
+            border = BorderFactory.createEmptyBorder(0, 8, 0, 8)
+        }, c)
+        c.gridy = 2; c.insets = Insets(4, 0, 0, 0)
+        add(actionButton("ocr_workspace.capture") { onCaptureRequested() }, c)
+        c.gridy = 3; c.insets = Insets(14, 12, 2, 12)
+        add(JLabel(localizer.getString("ocr_workspace.empty_hint")).apply {
+            foreground = UIManager.getColor("Label.disabledForeground")
+            border = BorderFactory.createEmptyBorder(0, 8, 0, 8)
+        }, c)
+        // The hint names two actions, so offer them here instead of only in the toolbar.
+        c.gridy = 4; c.insets = Insets(0, 0, 0, 0)
+        add(JPanel(FlowLayout(FlowLayout.CENTER, UIScale.scale(4), 0)).apply {
+            isOpaque = false
+            add(actionButton("ocr_workspace.open_image") { chooseImageFile() }.apply {
+                putClientProperty("JButton.buttonType", "toolBarButton")
+                toolTipText = withShortcut(text, shortcutStroke(KeyEvent.VK_O))
+            })
+            add(actionButton("ocr_workspace.paste_image") { pasteImage() }.apply {
+                putClientProperty("JButton.buttonType", "toolBarButton")
+                toolTipText = withShortcut(text, shortcutStroke(KeyEvent.VK_V))
+            })
+        }, c)
+        // Dropping a file works where the hint is shown, not only once an image exists.
+        transferHandler = imagePanel.transferHandler
+    }
+
     private fun buildTextSide(): JScrollPane {
-        val sections = object : JPanel(GridLayout(2, 1, 0, 4)), Scrollable {
+        val sections = JPanel(GridLayout(2, 1, 0, 4)).apply {
+            border = BorderFactory.createEmptyBorder(6, 10, 6, 10)
+            add(buildOcrTextPanel()); add(buildTranslationPanel())
+        }
+        // The column, not the grid, is the viewport's view: it must track the width so the
+        // sections fill the side in both directions instead of keeping their preferred width.
+        val column = object : JPanel(BorderLayout()), Scrollable {
             override fun getPreferredScrollableViewportSize() = preferredSize
             override fun getScrollableTracksViewportWidth() = true
             override fun getScrollableTracksViewportHeight(): Boolean =
@@ -511,21 +604,23 @@ class OcrWorkspaceDialog(
             override fun getScrollableUnitIncrement(r: Rectangle, orientation: Int, direction: Int) = getFontMetrics(font).height
             override fun getScrollableBlockIncrement(r: Rectangle, orientation: Int, direction: Int) = r.height
         }.apply {
-            border = BorderFactory.createEmptyBorder(6, 10, 6, 10)
-            add(buildOcrTextPanel()); add(buildTranslationPanel())
+            add(sections, BorderLayout.CENTER)
+            add(buildOpenRow(), BorderLayout.SOUTH)
         }
-        return JScrollPane(sections).apply {
+        return JScrollPane(column).apply {
             clearBorder()
             horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
             minimumSize = Dimension(0, 0)
         }
     }
 
-    private fun sectionHeader(key: String, vararg buttons: JButton): JPanel = JPanel(BorderLayout()).apply {
-        add(JLabel(localizer.getString(key)).apply {
+    private fun sectionHeader(key: String, status: JComponent?, vararg buttons: JButton): JPanel = JPanel(BorderLayout()).apply {
+        val title = JLabel(localizer.getString(key)).apply {
             font = font.deriveFont(Font.BOLD)
             border = BorderFactory.createEmptyBorder(0, if (localizer.isRtl) 12 else 2, 0, if (localizer.isRtl) 12 else 2)
-        }, BorderLayout.CENTER)
+        }
+        status?.border = BorderFactory.createEmptyBorder(0, UIScale.scale(4), 0, UIScale.scale(4))
+        add(HeadingRow(title, status), BorderLayout.CENTER)
         add(JPanel(FlowLayout(FlowLayout.TRAILING, 0, 0)).apply { buttons.forEach(::add) }, BorderLayout.LINE_END)
     }
 
@@ -544,46 +639,23 @@ class OcrWorkspaceDialog(
     }
 
     private fun buildOcrTextPanel(): JPanel {
-        providerCombo.renderer = object : DefaultListCellRenderer() {
-            override fun getListCellRendererComponent(list: JList<*>?, value: Any?, index: Int, selected: Boolean, focused: Boolean): Component =
-                super.getListCellRendererComponent(list, (value as? OcrProviderInfo)?.name ?: localizer.getString("settings_ocr.provider_automatic"), index, selected, focused)
-        }
-        languageCombo.renderer = languageRenderer()
-        providerCombo.toolTipText = localizer.getString("ocr_workspace.provider")
-        providerCombo.accessibleContext.accessibleName = providerCombo.toolTipText
-        providerCombo.minimumSize = Dimension(0, providerCombo.preferredSize.height)
-        languageCombo.toolTipText = localizer.getString("ocr_workspace.language")
-        languageCombo.accessibleContext.accessibleName = languageCombo.toolTipText
-        languageCombo.minimumSize = Dimension(0, languageCombo.preferredSize.height)
         ocrTextArea.lineWrap = true
         ocrTextArea.wrapStyleWord = true
         ocrTextArea.border = BorderFactory.createEmptyBorder(UIScale.scale(8), UIScale.scale(10), UIScale.scale(8), UIScale.scale(10))
         ocrTextArea.background = UIManager.getColor("TextArea.background")
         ocrTextArea.hint = localizer.getString("ocr_workspace.no_text")
-        statusLabel.labelFor = ocrTextArea
+        textStatusLabel.labelFor = ocrTextArea
+        textStatusLabel.foreground = UIManager.getColor("Label.disabledForeground")
         configureSecondary(copyOcrButton, Icons.COPY, "ocr_workspace.copy_text")
         configureSecondary(listenOcrButton, Icons.SPEAK, "ocr_workspace.listen")
-        recognizeButton.text = localizer.getString("ocr_workspace.recognize")
-        recognizeButton.toolTipText = withShortcut(recognizeButton.text, shortcutStroke(KeyEvent.VK_R))
-        cancelRecognitionButton.text = localizer.getString("ocr_workspace.cancel")
-        cancelRecognitionButton.toolTipText = withShortcut(cancelRecognitionButton.text, KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0))
-        cancelRecognitionButton.isVisible = false
-        val footer = JPanel(GridBagLayout()).apply {
-            val c = GridBagConstraints().apply { fill = GridBagConstraints.HORIZONTAL }
-            c.gridx = 0; c.weightx = 1.0; add(providerCombo, c)
-            c.gridx = 1; c.weightx = 1.0; c.insets = Insets(0, UIScale.scale(6), 0, 0); add(languageCombo, c)
-            c.gridx = 2; c.weightx = 0.0; c.fill = GridBagConstraints.NONE; c.insets = Insets(0, UIScale.scale(6), 0, 0)
-            add(JPanel(FlowLayout(FlowLayout.TRAILING, 2, 0)).apply { add(recognizeButton); add(cancelRecognitionButton) }, c)
-        }
         return JPanel(BorderLayout(0, 2)).apply {
             // Based on the current font, so the editor remains useful at every UI scale.
             preferredSize = Dimension(1, getFontMetrics(font).height * 7)
-            add(sectionHeader("ocr_workspace.text_group", copyOcrButton, listenOcrButton), BorderLayout.NORTH)
+            add(sectionHeader("ocr_workspace.text_group", textStatusLabel, copyOcrButton, listenOcrButton), BorderLayout.NORTH)
             add(JScrollPane(ocrTextArea).apply {
                 isFocusable = false
                 viewport.background = ocrTextArea.background
             }, BorderLayout.CENTER)
-            add(footer, BorderLayout.SOUTH)
         }
     }
 
@@ -601,17 +673,26 @@ class OcrWorkspaceDialog(
         targetCombo.toolTipText = localizer.getString("ocr_workspace.target_language")
         configureSecondary(copyTranslationButton, Icons.COPY, "ocr_workspace.copy_translation")
         configureSecondary(listenTranslationButton, Icons.SPEAK, "ocr_workspace.listen")
-        translateButton.text = localizer.getString("ocr_workspace.translate")
-        translateButton.toolTipText = withShortcut(translateButton.text, shortcutStroke(KeyEvent.VK_ENTER))
         swapButton.toolTipText = localizer.getString("main_window_language_bar.swap_languages_tooltip")
         swapButton.accessibleContext.accessibleName = swapButton.toolTipText
         swapButton.putClientProperty("JButton.buttonType", "toolBarButton")
         swapButton.isRequestFocusEnabled = false
-        val direction = OcrTranslationControls(sourceCombo, targetCombo, translateButton, swapButton)
+        // GridBagLayout mirrors column order in RTL; the swap glyph is symmetric so it needs no flip.
+        val direction = JPanel(GridBagLayout()).apply {
+            val c = GridBagConstraints().apply { weightx = 1.0; fill = GridBagConstraints.HORIZONTAL }
+            add(sourceCombo, c)
+            c.weightx = 0.0; c.fill = GridBagConstraints.NONE
+            add(swapButton, c)
+            c.weightx = 1.0; c.fill = GridBagConstraints.HORIZONTAL
+            add(targetCombo, c)
+            c.weightx = 0.0; c.fill = GridBagConstraints.NONE
+            add(JPanel(FlowLayout(FlowLayout.TRAILING, 0, 0)).apply {
+                add(copyTranslationButton); add(listenTranslationButton)
+            }, c)
+        }
         val heading = JPanel(BorderLayout(0, 4)).apply {
             add(JSeparator(), BorderLayout.NORTH)
-            add(sectionHeader("ocr_workspace.translation_group", copyTranslationButton, listenTranslationButton), BorderLayout.CENTER)
-            add(direction, BorderLayout.SOUTH)
+            add(direction, BorderLayout.CENTER)
         }
         translationArea.background = UIManager.getColor("TextArea.background")
         return JPanel(BorderLayout(0, 2)).apply {
@@ -624,59 +705,38 @@ class OcrWorkspaceDialog(
         }
     }
 
-    private fun buildBottomBar(): JPanel {
-        val open = JButton(localizer.getString("ocr_workspace.open_in")).apply {
-            putClientProperty("JButton.buttonType", "toolBarButton")
-            icon = ThemeIcon("Table.descendingSortIcon")
-            horizontalTextPosition = SwingConstants.LEADING
-            isRequestFocusEnabled = false
-        }
-        open.addActionListener {
+    /**
+     * Under the translation: "Try again" when it failed, and the explicit hand-over to the main
+     * window, which is where the text joins the history. Quick Translate sits in its menu.
+     */
+    private fun buildOpenRow(): JPanel {
+        retryTranslationButton.text = localizer.getString("ocr_workspace.try_again")
+        retryTranslationButton.toolTipText = withShortcut(retryTranslationButton.text, shortcutStroke(KeyEvent.VK_ENTER))
+        retryTranslationButton.putClientProperty("JButton.buttonType", "toolBarButton")
+        retryTranslationButton.isVisible = false
+        openInMainButton.text = localizer.getString("ocr_workspace.open_in_main")
+        openInMainButton.putClientProperty("JButton.buttonType", "toolBarButton")
+        moreDestinationsButton.icon = ThemeIcon("Table.descendingSortIcon")
+        moreDestinationsButton.toolTipText = localizer.getString("ocr_workspace.more_destinations")
+        moreDestinationsButton.accessibleContext.accessibleName = moreDestinationsButton.toolTipText
+        moreDestinationsButton.putClientProperty("JButton.buttonType", "toolBarButton")
+        moreDestinationsButton.isRequestFocusEnabled = false
+        moreDestinationsButton.addActionListener {
             val menu = JPopupMenu().apply {
-                add(JMenuItem(localizer.getString("ocr_workspace.send_main")).apply { addActionListener { sendCurrentToMain() } })
                 add(JMenuItem(localizer.getString("ocr_workspace.send_quick")).apply { addActionListener { sendCurrentToQuick() } })
             }
-            // Anchor by the menu, not the button: left-aligning a wider menu to a
-            // right-edge button pushed it off the dialog and Swing moved it
-            // sideways to stay on screen, so it read as detached.
+            // Anchor by the menu, not the button: a menu wider than the button at the trailing
+            // edge would otherwise be pushed sideways to stay on screen and read as detached.
             val menuSize = menu.preferredSize
-            menu.show(open, open.width - menuSize.width, -menuSize.height)
+            val x = if (moreDestinationsButton.componentOrientation.isLeftToRight) moreDestinationsButton.width - menuSize.width else 0
+            menu.show(moreDestinationsButton, x, -menuSize.height)
         }
-        statusLabel.border = BorderFactory.createEmptyBorder(0, 10, 0, 10)
-        infoLabel.foreground = UIManager.getColor("Label.disabledForeground")
-        infoLabel.border = BorderFactory.createEmptyBorder(0, 10, 0, 10)
-        // A fix offered beside the message that needs it, such as opening OCR Settings when no
-        // provider is set up. Hidden whenever the status has nothing to offer.
-        statusActionButton.putClientProperty("JButton.buttonType", "toolBarButton")
-        statusActionButton.isRequestFocusEnabled = false
-        statusActionButton.isVisible = false
-        statusActionButton.addActionListener { onOpenSettings() }
-        return JPanel(BorderLayout(4, 0)).apply {
-            border = BorderFactory.createEmptyBorder(2, 5, 2, 5)
-            // GridBag anchors centre every child vertically; FlowLayout top-aligns
-            // shorter labels, which read as off-centre next to the button strip.
-            // LINE_START/LINE_END rather than WEST/EAST, which do not mirror in RTL and pinned
-            // the status to the wrong edge, next to "Open in".
-            add(
-                JPanel(GridBagLayout()).apply {
-                    isOpaque = false
-                    val c = GridBagConstraints().apply { anchor = GridBagConstraints.LINE_START; gridy = 0 }
-                    c.gridx = 0; c.insets = Insets(0, 0, 0, 6); add(busySpinner, c)
-                    c.gridx = 1; c.insets = Insets(0, 0, 0, 0); add(statusLabel, c)
-                    c.gridx = 2; add(statusActionButton, c)
-                    c.gridx = 3; c.weightx = 1.0; add(Box.createHorizontalGlue(), c)
-                },
-                BorderLayout.CENTER,
-            )
-            add(
-                JPanel(GridBagLayout()).apply {
-                    isOpaque = false
-                    val c = GridBagConstraints().apply { anchor = GridBagConstraints.LINE_END; gridy = 0 }
-                    c.gridx = 0; c.insets = Insets(0, 0, 0, 8); add(infoLabel, c)
-                    c.gridx = 1; add(open, c)
-                },
-                BorderLayout.LINE_END,
-            )
+        return JPanel(BorderLayout()).apply {
+            border = BorderFactory.createEmptyBorder(0, 6, 4, 6)
+            add(JPanel(FlowLayout(FlowLayout.LEADING, 0, 0)).apply { add(retryTranslationButton) }, BorderLayout.CENTER)
+            add(JPanel(FlowLayout(FlowLayout.TRAILING, 0, 0)).apply {
+                add(openInMainButton); add(moreDestinationsButton)
+            }, BorderLayout.LINE_END)
         }
     }
 
@@ -689,13 +749,13 @@ class OcrWorkspaceDialog(
             if (updatingCombos) return@addActionListener
             (languageCombo.selectedItem as? LanguageCode)?.let(store::selectLanguage)
         }
-        recognizeButton.addActionListener { store.runOcr() }
-        cancelRecognitionButton.addActionListener { store.cancelOcr() }
+        cancelBusyButton.addActionListener { store.cancelOcr() }
+        retryTranslationButton.addActionListener { store.translateNow() }
+        openInMainButton.addActionListener { sendCurrentToMain() }
         copyOcrButton.addActionListener { copyText(selectedOrAll(ocrTextArea)) }
         copyTranslationButton.addActionListener { copyText(shownTranslation()) }
         listenOcrButton.addActionListener { listenOcrText() }
         listenTranslationButton.addActionListener { listen(shownTranslation(), TextSource.Output) }
-        translateButton.addActionListener { store.translateNow() }
         swapButton.addActionListener { store.swapTranslationLanguages() }
         // The workspace keeps its own From and To; the main window's language bar is untouched.
         sourceCombo.addActionListener {
@@ -761,7 +821,7 @@ class OcrWorkspaceDialog(
         }
         // Ctrl/Cmd+Enter mirrors the main window's TRANSLATE binding; safe while editing
         // (plain Enter still inserts a newline).
-        bind(KeyEvent.VK_ENTER, mask) { if (translateButton.isEnabled) store.translateNow() }
+        bind(KeyEvent.VK_ENTER, mask) { if (lastOcrState?.canTranslate == true) store.translateNow() }
         bindGuarded(OcrShortcut.RECOGNIZE, KeyEvent.VK_R, mask) { if (lastOcrState?.canRunOcr == true) store.runOcr() }
         bindGuarded(OcrShortcut.OPEN_IMAGE, KeyEvent.VK_O, mask) { if (!closed) chooseImageFile() }
         bindGuarded(OcrShortcut.SAVE_IMAGE, KeyEvent.VK_S, mask) { if (imagePanel.currentImage() != null) saveCurrentImage() }
@@ -771,7 +831,6 @@ class OcrWorkspaceDialog(
         bind(KeyEvent.VK_1, mask) { imagePanel.actualSize() }
         bind(KeyEvent.VK_EQUALS, mask) { imagePanel.zoomIn() }
         bind(KeyEvent.VK_MINUS, mask) { imagePanel.zoomOut() }
-        rootPane.defaultButton = recognizeButton
     }
 
     /**
@@ -818,7 +877,7 @@ class OcrWorkspaceDialog(
     private fun renderOcr(state: OcrWorkspaceState) {
         val previous = lastOcrState
         lastOcrState = state
-        (imageCards.layout as CardLayout).show(imageCards, if (state.hasImage || state.isLoadingImage) "image" else "empty")
+        (contentCards.layout as CardLayout).show(contentCards, if (ocrShowsWorkArea(state)) "work" else "empty")
         imageControls.isVisible = state.hasImage
 
         val busy = state.isRecognizing || state.isLoadingImage
@@ -838,48 +897,36 @@ class OcrWorkspaceDialog(
         languageCombo.isEnabled = state.languages.isNotEmpty() && !busy
         updatingCombos = false
 
-        recognizeButton.isEnabled = state.canRunOcr
-        cancelRecognitionButton.isEnabled = state.isRecognizing
-        cancelRecognitionButton.isVisible = state.isRecognizing
-        recognizeButton.isVisible = !state.isRecognizing
         copyOcrButton.isEnabled = state.hasText
         listenOcrButton.isEnabled = state.hasText
         acquisitionBar.setImageAvailable(state.hasImage)
         renderTranslation(state)
         annotationsCheck.isEnabled = state.regions.isNotEmpty()
         annotationsCheck.isSelected = state.showAnnotations && state.regions.isNotEmpty()
-        // Accent whichever action is the natural next step; Enter fires it outside text areas.
-        rootPane.defaultButton = if (state.hasText && !state.isRecognizing) translateButton else recognizeButton
         imagePanel.setRegions(state.regions)
         imagePanel.setAnnotationsVisible(state.showAnnotations && state.regions.isNotEmpty())
 
-        busySpinner.isRunning = busy
-        val error = state.error
+        // Progress belongs on the image being worked on, not in a status bar.
+        val busyKey = ocrBusyKey(state)
+        busySpinner.isRunning = busyKey != null
+        if (busyCard.isVisible != (busyKey != null)) {
+            busyCard.isVisible = busyKey != null
+            busyCard.parent?.revalidate()
+        }
+        busyKey?.let { busyLabel.text = localizer.getString(it) }
+        cancelBusyButton.isVisible = state.isRecognizing
+        busyCard.parent?.doLayout()
+        renderBanner(state)
+
         val status = ocrStatus(state)
-        statusLabel.text = status.language
+        val statusText = status.language
             ?.let { localizer.getString(status.key, it.getDisplayName(autoDetectLabel = localizer.getString("common.auto_detect"))) }
             ?: localizer.getString(status.key)
-        statusActionButton.isVisible = status.action == OcrStatusAction.OPEN_SETTINGS
-        statusActionButton.text = localizer.getString("ocr_workspace.settings")
-        // A disabled Recognize button explains itself instead of only greying out.
-        recognizeButton.toolTipText = if (state.needsProvider) {
-            localizer.getString("ocr_workspace.no_provider")
-        } else {
-            withShortcut(recognizeButton.text, shortcutStroke(KeyEvent.VK_R))
-        }
-        ocrTextArea.hint = if (!state.hasText && error == null && !busy) {
-            localizer.getString("ocr_workspace.no_text")
-        } else statusLabel.text
+        // Errors live in the banner; the heading only notes the result's language or edits.
+        textStatusLabel.text = if (state.hasText && status.tone == OcrStatusTone.MUTED) statusText else " "
+        // The banner already explains a failure; the empty box does not repeat it.
+        ocrTextArea.hint = if (busy) statusText else localizer.getString("ocr_workspace.no_text")
         ocrTextArea.accessibleContext.accessibleDescription = ocrTextArea.hint
-        statusLabel.foreground = when (status.tone) {
-            OcrStatusTone.ERROR -> errorColor()
-            OcrStatusTone.BUSY -> UIManager.getColor("Label.foreground")
-            OcrStatusTone.MUTED -> if (status.action != OcrStatusAction.NONE) {
-                UIManager.getColor("Label.foreground")
-            } else {
-                UIManager.getColor("Label.disabledForeground") ?: UIManager.getColor("Label.foreground")
-            }
-        }
 
         if (ocrTextArea.text != state.recognizedText) {
             val caret = ocrTextArea.caretPosition
@@ -897,6 +944,56 @@ class OcrWorkspaceDialog(
         }
     }
 
+    /** The banner: a short-lived notice when there is one, otherwise the state's problem and fixes. */
+    private fun renderBanner(state: OcrWorkspaceState) {
+        val shown = notice
+        val banner = if (shown == null) ocrBanner(state) else null
+        val message = shown?.first ?: banner?.let { localizer.getString(it.key) }
+        bannerPanel.isVisible = message != null
+        if (message == null) return
+        bannerLabel.text = message
+        val isError = shown?.second ?: (banner?.tone == OcrStatusTone.ERROR)
+        bannerLabel.foreground = if (isError) errorColor() else UIManager.getColor("Label.foreground")
+        val fixes = banner?.fixes.orEmpty()
+        if (bannerFixes.getClientProperty(FIXES_KEY) != fixes) {
+            bannerFixes.putClientProperty(FIXES_KEY, fixes)
+            bannerFixes.removeAll()
+            fixes.forEach { fix -> bannerFixes.add(fixButton(fix)) }
+            bannerPanel.revalidate()
+            bannerPanel.repaint()
+        }
+    }
+
+    private fun fixButton(fix: OcrFix): JButton {
+        val key = when (fix) {
+            OcrFix.TRY_AGAIN -> "ocr_workspace.try_again"
+            OcrFix.RECOGNIZE_AGAIN -> "ocr_workspace.recognize_again"
+            OcrFix.CHANGE_LANGUAGE -> "ocr_workspace.change_language"
+            OcrFix.CHANGE_SERVICE -> "ocr_workspace.change_service"
+            OcrFix.OPEN_SETTINGS -> "ocr_workspace.settings"
+        }
+        return JButton(localizer.getString(key)).apply {
+            if (fix == OcrFix.TRY_AGAIN || fix == OcrFix.RECOGNIZE_AGAIN) {
+                toolTipText = withShortcut(text, shortcutStroke(KeyEvent.VK_R))
+            }
+            addActionListener {
+                when (fix) {
+                    OcrFix.TRY_AGAIN, OcrFix.RECOGNIZE_AGAIN -> store.runOcr()
+                    OcrFix.CHANGE_LANGUAGE -> openPicker(languageCombo)
+                    OcrFix.CHANGE_SERVICE -> openPicker(providerCombo)
+                    OcrFix.OPEN_SETTINGS -> onOpenSettings()
+                }
+            }
+        }
+    }
+
+    /** Opens a header picker as the fix for a problem; choosing from it recognizes again. */
+    private fun openPicker(combo: JComboBox<*>) {
+        if (!combo.isShowing || !combo.isEnabled) return
+        combo.requestFocusInWindow()
+        combo.showPopup()
+    }
+
     /** The translation half: From/To, the result and its actions, all from the workspace store. */
     private fun renderTranslation(state: OcrWorkspaceState) {
         updatingCombos = true
@@ -910,26 +1007,24 @@ class OcrWorkspaceDialog(
         swapButton.isEnabled = targets.isNotEmpty() &&
             (state.translationSource != LanguageCode.AUTO || state.recognizedLanguage != null)
 
-        translateButton.isEnabled = state.canTranslate
-        translationArea.text = when {
-            state.isTranslating && state.translatedText.isBlank() -> localizer.getString("ocr_workspace.translating")
-            state.translationFailed -> localizer.getString("ocr_workspace.translation_failed")
-            else -> state.translatedText
-        }
-        translationArea.foreground = if (state.translationFailed) {
-            errorColor()
-        } else {
-            UIManager.getColor("TextArea.foreground")
+        val view = ocrTranslationView(state)
+        translationArea.text = view.messageKey?.let(localizer::getString) ?: view.text
+        translationArea.foreground = when {
+            view.isError -> errorColor()
+            view.dimmed || view.messageKey != null -> UIManager.getColor("Label.disabledForeground")
+            else -> UIManager.getColor("TextArea.foreground")
         }
         translationArea.autoOrient()
-        val hasTranslation = shownTranslation().isNotBlank()
-        copyTranslationButton.isEnabled = hasTranslation
-        listenTranslationButton.isEnabled = hasTranslation
+        copyTranslationButton.isEnabled = view.hasTranslation
+        listenTranslationButton.isEnabled = view.hasTranslation
+        retryTranslationButton.isVisible = view.canRetry
+        openInMainButton.isEnabled = state.hasText
+        moreDestinationsButton.isEnabled = state.hasText
     }
 
     /** The translation of the current text, or empty while there is none to copy or speak. */
     private fun shownTranslation(): String =
-        lastOcrState?.takeIf { !it.translationFailed }?.translatedText.orEmpty()
+        lastOcrState?.let(::ocrTranslationView)?.takeIf { it.hasTranslation }?.text.orEmpty()
 
     /**
      * Hands the workspace's text to the main window with the workspace's languages and translates
@@ -1013,12 +1108,12 @@ class OcrWorkspaceDialog(
         val clipboard = Toolkit.getDefaultToolkit().systemClipboard
         val transferable = runCatching { clipboard.getContents(null) }.getOrNull()
         if (transferable == null) {
-            flashStatus(localizer.getString("ocr_workspace.clipboard_empty"), isError = true)
+            showNotice(localizer.getString("ocr_workspace.clipboard_empty"), isError = true)
             return
         }
         if (!DroppedContentClassifier.canAccept(transferable)) {
             // Plain text and other unsupported contents must not discard the current image.
-            flashStatus(localizer.getString("ocr_workspace.clipboard_empty"), isError = true)
+            showNotice(localizer.getString("ocr_workspace.clipboard_empty"), isError = true)
             return
         }
         currentOcrToken = null
@@ -1072,9 +1167,9 @@ class OcrWorkspaceDialog(
             }
             withContext(Dispatchers.Swing) {
                 if (saved) {
-                    flashStatus(localizer.getString("ocr_workspace.image_saved"), isError = false)
+                    showNotice(localizer.getString("ocr_workspace.image_saved"), isError = false)
                 } else {
-                    flashStatus(localizer.getString("ocr_workspace.image_save_failed"), isError = true)
+                    showNotice(localizer.getString("ocr_workspace.image_save_failed"), isError = true)
                 }
             }
         }
@@ -1116,14 +1211,31 @@ class OcrWorkspaceDialog(
 
     private fun errorText(error: OcrWorkspaceError): String = localizer.getString(ocrErrorKey(error))
 
+    /** The image size, shown with the zoom level it relates to instead of in a status bar. */
     private fun updateInfo() {
-        val dims = imagePanel.currentImage()?.let { "${it.width}\u00D7${it.height}" }
-        infoLabel.text = dims ?: " "
+        val actual = withShortcut(localizer.getString("ocr_workspace.actual_size"), shortcutStroke(KeyEvent.VK_1))
+        val dims = imagePanel.currentImage()?.let { "${it.width} \u00D7 ${it.height}" }
+        zoomLabel.toolTipText = if (dims == null) {
+            actual
+        } else {
+            "<html>${escapeHtml(actual)}<br>${escapeHtml(localizer.getString("ocr_workspace.image_size", dims))}</html>"
+        }
     }
 
-    private fun flashStatus(message: String, isError: Boolean) {
-        statusLabel.text = message
-        statusLabel.foreground = if (isError) errorColor() else UIManager.getColor("Label.foreground")
+    private fun escapeHtml(text: String): String =
+        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    /** Shows [message] in the banner for a few seconds, then returns to what the state says. */
+    private fun showNotice(message: String, isError: Boolean) {
+        notice = message to isError
+        noticeTimer.restart()
+        lastOcrState?.let(::renderBanner) ?: run {
+            bannerLabel.text = message
+            bannerLabel.foreground = if (isError) errorColor() else UIManager.getColor("Label.foreground")
+            bannerFixes.removeAll()
+            bannerFixes.putClientProperty(FIXES_KEY, null)
+            bannerPanel.isVisible = true
+        }
     }
 
     private fun errorColor(): Color = UIManager.getColor("Label.errorForeground") ?: Color.RED
@@ -1206,5 +1318,40 @@ class OcrWorkspaceDialog(
                 )
             }
         )
+    }
+}
+
+private const val NOTICE_MILLIS = 5_000
+private const val FIXES_KEY = "qtranslate.ocr.bannerFixes"
+
+/**
+ * A section title at the leading edge and its status at the trailing edge. When the row is short
+ * of room the status shortens first, so the title stays readable.
+ */
+private class HeadingRow(private val title: JComponent, private val status: JComponent?) : JPanel(null) {
+    init {
+        add(title)
+        status?.let(::add)
+    }
+
+    // Antialiased bold text can paint a few pixels wider than its measured width, which cut
+    // off the title's last letter; the allowance keeps it whole.
+    private fun titleWidth(): Int = title.preferredSize.width + UIScale.scale(4)
+
+    override fun getPreferredSize(): Dimension {
+        val t = title.preferredSize
+        val s = status?.preferredSize ?: Dimension(0, 0)
+        return Dimension(titleWidth() + s.width, maxOf(t.height, s.height))
+    }
+
+    override fun getMinimumSize(): Dimension = Dimension(0, preferredSize.height)
+
+    override fun doLayout() {
+        // The status gives up width first; the title takes everything the status does not use.
+        val statusWidth = minOf(status?.preferredSize?.width ?: 0, (width - titleWidth()).coerceAtLeast(0))
+        val titleWidth = width - statusWidth
+        val ltr = componentOrientation.isLeftToRight
+        title.setBounds(if (ltr) 0 else width - titleWidth, 0, titleWidth, height)
+        status?.setBounds(if (ltr) width - statusWidth else 0, 0, statusWidth, height)
     }
 }
