@@ -1048,6 +1048,10 @@ cancel_tooltip = "Close the capture tool"
 save_image_title = "Save Captured Image"
 save_image_filter = "PNG Image (*.png)"
 more_actions = "More actions"
+workspace = "Workspace"
+workspace_tooltip = "Open the capture in the OCR Workspace"
+hint = "Drag to select text. Press Esc to cancel."
+hint_shift = "Drag to select text. Hold Shift while releasing to choose an action. Press Esc to cancel."
 
 [ocr_workspace]
 default_tooltip = "Screen OCR — Default action: %s"

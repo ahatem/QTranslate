@@ -62,25 +62,19 @@ class ScreenCaptureController(
         val currentSelection = currentState.selection
 
         when (currentState.mode) {
-            CaptureMode.IDLE -> {
-                activeMouseAction = MouseAction.CROSSHAIR
-                creatingSelection = true
-                val bounds = selectionBounds()
-                val start = Point(
-                    e.x.coerceIn(0, max(0, bounds.width)),
-                    e.y.coerceIn(0, max(0, bounds.height)),
-                )
-                val newState = currentState.copy(
-                    mode = CaptureMode.SELECTING,
-                    selection = Rectangle(start.x, start.y, 0, 0),
-                    showButtons = false
-                )
-                onStateChanged(newState)
-            }
+            CaptureMode.IDLE -> startSelection(e.point, commitsWorkflow = true)
 
             CaptureMode.SELECTED -> {
+                val action = determineMouseAction(e.point, currentSelection!!)
+                if (action == MouseAction.NONE) {
+                    // A press outside the selection draws a new one. It used to close the
+                    // overlay, which threw the capture away on a misclick. The redraw adjusts an
+                    // existing capture, so it does not start the post-selection workflow again.
+                    startSelection(e.point, commitsWorkflow = false)
+                    return
+                }
                 creatingSelection = false
-                activeMouseAction = determineMouseAction(e.point, currentSelection!!)
+                activeMouseAction = action
                 dragStartSelection = Rectangle(currentSelection)
                 val newState = currentState.copy(showButtons = false)
                 onStateChanged(newState)
@@ -88,6 +82,50 @@ class ScreenCaptureController(
 
             else -> {}
         }
+    }
+
+    private fun startSelection(point: Point, commitsWorkflow: Boolean) {
+        activeMouseAction = MouseAction.CROSSHAIR
+        creatingSelection = commitsWorkflow
+        dragStartSelection = null
+        val bounds = selectionBounds()
+        val start = Point(
+            point.x.coerceIn(0, max(0, bounds.width)),
+            point.y.coerceIn(0, max(0, bounds.height)),
+        )
+        dragStartPoint = start
+        onStateChanged(
+            currentState.copy(
+                mode = CaptureMode.SELECTING,
+                selection = Rectangle(start.x, start.y, 0, 0),
+                showButtons = false,
+            )
+        )
+    }
+
+    /**
+     * Moves the selection with the keyboard. Arrow keys nudge by one pixel, ten with Shift.
+     * Does nothing without a finished selection or while the mouse is dragging.
+     */
+    fun nudge(dx: Int, dy: Int) {
+        val selection = adjustableSelection() ?: return
+        publishAdjusted(CaptureGeometry.moveWithin(selection, dx, dy, selectionBounds()))
+    }
+
+    /** Grows or shrinks the selection from its top-left corner with the keyboard. */
+    fun resizeBy(dw: Int, dh: Int) {
+        val selection = adjustableSelection() ?: return
+        publishAdjusted(CaptureGeometry.resizeWithin(selection, dw, dh, selectionBounds()))
+    }
+
+    private fun adjustableSelection(): Rectangle? {
+        if (currentState.mode != CaptureMode.SELECTED || dragStartPoint != null) return null
+        return currentState.selection?.takeIf { it.width > 0 && it.height > 0 }
+    }
+
+    private fun publishAdjusted(selection: Rectangle) {
+        if (selection == currentState.selection) return
+        onStateChanged(currentState.copy(selection = selection, showButtons = true, buttonsPosition = null))
     }
 
     override fun mouseDragged(e: MouseEvent) {
