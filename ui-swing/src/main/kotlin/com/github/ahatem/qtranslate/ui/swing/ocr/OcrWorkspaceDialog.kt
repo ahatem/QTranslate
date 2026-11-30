@@ -1061,8 +1061,8 @@ class OcrWorkspaceDialog(
     }
 
     private fun sendCurrentToQuick() {
-        // Quick Translate always receives the recognized/edited source text. Sending
-        // translatedTextForCurrent here would feed an English target into the same
+        // Quick Translate always receives the recognized/edited source text. Sending the
+        // workspace's translation here would feed an English target into the same
         // Japanese->English pair and translate it a second time.
         val text = ocrTextArea.text
         if (text.isBlank()) return
