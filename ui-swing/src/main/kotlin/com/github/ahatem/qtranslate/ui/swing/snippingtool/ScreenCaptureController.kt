@@ -17,21 +17,21 @@ class ScreenCaptureController(
         Dimension(currentState.screenshot.width, currentState.screenshot.height)
     },
     /**
-     * Called after the user first finishes drawing a valid rectangle. [shiftDown] is the
-     * modifier state at release, used as the documented path back to the action toolbar when an
-     * immediate post-selection action is configured.
+     * Called on a double-click inside a finished selection. Releasing the mouse never captures:
+     * the selection stays adjustable until the user confirms it this way, with Enter or from the
+     * toolbar.
      */
-    private val onSelectionCommitted: ((shiftDown: Boolean) -> Unit)? = null,
+    private val onConfirm: (() -> Unit)? = null,
 ) : MouseAdapter() {
 
     companion object {
+        /** How far from an edge, inside or outside, a press grabs that edge. */
         private const val RESIZE_HANDLE_SIZE = 8
     }
 
     private var dragStartPoint: Point? = null
     private var dragStartSelection: Rectangle? = null
     private var activeMouseAction = MouseAction.NONE
-    private var creatingSelection = false
 
     fun updateState(newState: ScreenCaptureState) {
         this.currentState = newState
@@ -45,7 +45,6 @@ class ScreenCaptureController(
         dragStartPoint = null
         dragStartSelection = null
         activeMouseAction = MouseAction.NONE
-        creatingSelection = false
         onStateChanged(
             currentState.copy(
                 mode = CaptureMode.IDLE,
@@ -62,18 +61,16 @@ class ScreenCaptureController(
         val currentSelection = currentState.selection
 
         when (currentState.mode) {
-            CaptureMode.IDLE -> startSelection(e.point, commitsWorkflow = true)
+            CaptureMode.IDLE -> startSelection(e.point)
 
             CaptureMode.SELECTED -> {
                 val action = determineMouseAction(e.point, currentSelection!!)
                 if (action == MouseAction.NONE) {
                     // A press outside the selection draws a new one. It used to close the
-                    // overlay, which threw the capture away on a misclick. The redraw adjusts an
-                    // existing capture, so it does not start the post-selection workflow again.
-                    startSelection(e.point, commitsWorkflow = false)
+                    // overlay, which threw the capture away on a misclick.
+                    startSelection(e.point)
                     return
                 }
-                creatingSelection = false
                 activeMouseAction = action
                 dragStartSelection = Rectangle(currentSelection)
                 val newState = currentState.copy(showButtons = false)
@@ -84,9 +81,8 @@ class ScreenCaptureController(
         }
     }
 
-    private fun startSelection(point: Point, commitsWorkflow: Boolean) {
+    private fun startSelection(point: Point) {
         activeMouseAction = MouseAction.CROSSHAIR
-        creatingSelection = commitsWorkflow
         dragStartSelection = null
         val bounds = selectionBounds()
         val start = Point(
@@ -143,8 +139,6 @@ class ScreenCaptureController(
     override fun mouseReleased(e: MouseEvent) {
         dragStartPoint = null
         dragStartSelection = null
-        val committed = creatingSelection
-        creatingSelection = false
 
         val newMode =
             if (currentState.selection != null && currentState.selection!!.width > 0 && currentState.selection!!.height > 0) {
@@ -163,9 +157,14 @@ class ScreenCaptureController(
                 buttonsPosition = null
             )
         )
-        if (committed && newMode == CaptureMode.SELECTED) {
-            onSelectionCommitted?.invoke(e.isShiftDown)
-        }
+    }
+
+    override fun mouseClicked(e: MouseEvent) {
+        if (e.button != MouseEvent.BUTTON1 || e.clickCount != 2) return
+        if (currentState.mode != CaptureMode.SELECTED) return
+        val selection = currentState.selection ?: return
+        if (determineMouseAction(e.point, selection) == MouseAction.NONE) return
+        onConfirm?.invoke()
     }
 
     override fun mouseMoved(e: MouseEvent) {
@@ -181,7 +180,10 @@ class ScreenCaptureController(
         if (selection == null || selection.width <= 0 || selection.height <= 0) {
             return MouseAction.CROSSHAIR
         }
-        if (!selection.contains(point)) {
+        // The grab band reaches outside the selection too, so an edge or a corner handle (drawn
+        // across the border) can be taken from either side instead of starting a new selection.
+        val grab = Rectangle(selection).apply { grow(RESIZE_HANDLE_SIZE - 1, RESIZE_HANDLE_SIZE - 1) }
+        if (!grab.contains(point)) {
             return MouseAction.NONE
         }
 

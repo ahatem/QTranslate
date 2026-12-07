@@ -3,7 +3,9 @@ package com.github.ahatem.qtranslate.core.settings.data
 import kotlinx.serialization.Serializable
 
 /**
- * What happens after the user finishes drawing a screen-capture selection.
+ * What confirming a screen-capture selection does (Enter, or a double-click on it). The overlay
+ * never acts when the mouse is released, so the selection stays adjustable until then; with
+ * [SHOW_ACTIONS] confirming translates, as the toolbar's primary button does.
  *
  * This is deliberately one enum rather than several booleans: the choices are mutually
  * exclusive, and the persisted value has to keep meaning the same thing when new choices are

@@ -94,7 +94,7 @@ class SnippingToolDialog(
                 controller.updateState(stateWithButtons)
             },
             selectionBounds = { Dimension(bounds.width, bounds.height) },
-            onSelectionCommitted = ::onSelectionCommitted,
+            onConfirm = { panel.confirm() },
         )
 
         val labels = ScreenCapturePanel.ButtonLabels(
@@ -131,23 +131,18 @@ class SnippingToolDialog(
             onWorkspace = { capturedImage -> performWorkflow(OcrPostSelectionAction.OPEN_WORKSPACE, capturedImage) },
             buttonLabels = labels,
             buttonTooltips = tooltips,
+            primaryAction = confirmAction(resolved.action),
         )
 
         panel.attachController(controller)
         panel.displayCaptures = displayCaptures
-        panel.hint = localizer.getString(
-            if (resolved.action == OcrPostSelectionAction.SHOW_ACTIONS) "screen_capture.hint"
-            else "screen_capture.hint_shift"
-        )
+        panel.hint = localizer.getString("screen_capture.hint")
         panel.hintArea = pointerDisplay()
         panel.setBounds(0, 0, bounds.width, bounds.height)
         contentPane.add(panel, BorderLayout.CENTER)
 
-        // The Translate button is presented as the primary action, so Enter
-        // activates it. Swing's default-button mechanism keeps Space on a
-        // focused secondary button and the existing Escape binding untouched, and
-        // only fires while the button is enabled (a selection exists).
-        rootPane.defaultButton = panel.translateButton
+        // Releasing the mouse only finishes the selection; Enter confirms it.
+        panel.installConfirmKey(rootPane)
 
         setupListeners()
         installSelectionKeys()
@@ -162,19 +157,6 @@ class SnippingToolDialog(
         })
 
         isVisible = true
-    }
-
-    /**
-     * Shift is the documented one-gesture override back to the toolbar. It is checked only for
-     * the selection that starts in IDLE, so adjusting an existing selection still behaves as a
-     * normal move/resize.
-     */
-    private fun onSelectionCommitted(shiftDown: Boolean) {
-        val action = resolved.action
-        if (action == OcrPostSelectionAction.SHOW_ACTIONS) return
-        if (shiftDown) return // The controller has already made the toolbar visible.
-        val image = panel.getSelectedImage() ?: return
-        performWorkflow(action, image)
     }
 
     private fun performWorkflow(action: OcrPostSelectionAction, image: BufferedImage) {

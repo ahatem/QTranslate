@@ -1,9 +1,10 @@
 package com.github.ahatem.qtranslate.ui.swing.snippingtool
 
+import com.formdev.flatlaf.FlatClientProperties
+import com.github.ahatem.qtranslate.core.settings.data.OcrPostSelectionAction
 import java.awt.Color
 import java.awt.Dimension
 import java.awt.Rectangle
-import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.JMenuItem
@@ -11,6 +12,7 @@ import javax.swing.JPanel
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** The capture overlay's selection behaviour: native-resolution crops, redraw and keyboard adjustment. */
@@ -90,7 +92,7 @@ class CaptureOverlayRedesignTest {
     }
 
     @Test
-    fun `pressing outside the selection draws a new one without restarting the workflow`() {
+    fun `pressing outside the selection draws a new one without confirming anything`() {
         val harness = Harness(state(selection = Rectangle(10, 10, 50, 30), mode = CaptureMode.SELECTED))
         val component = JPanel()
 
@@ -102,7 +104,7 @@ class CaptureOverlayRedesignTest {
         assertEquals(Rectangle(100, 60, 50, 30), harness.state.selection)
         assertEquals(CaptureMode.SELECTED, harness.state.mode)
         assertTrue(harness.state.showButtons)
-        assertTrue(harness.commits.isEmpty(), "a redraw adjusts the capture; it is not a second capture")
+        assertEquals(0, harness.confirms, "a redraw adjusts the capture; it does not capture it")
     }
 
     @Test
@@ -173,9 +175,83 @@ class CaptureOverlayRedesignTest {
         )
     }
 
+    @Test
+    fun `confirming runs the saved workflow, and the toolbar setting confirms with Translate`() {
+        assertEquals(CaptureToolbarAction.TRANSLATE, confirmAction(OcrPostSelectionAction.SHOW_ACTIONS))
+        assertEquals(CaptureToolbarAction.TRANSLATE, confirmAction(OcrPostSelectionAction.TRANSLATE))
+        assertEquals(CaptureToolbarAction.COPY_TEXT, confirmAction(OcrPostSelectionAction.COPY_TEXT))
+        assertEquals(CaptureToolbarAction.COPY_IMAGE, confirmAction(OcrPostSelectionAction.COPY_IMAGE))
+        assertEquals(CaptureToolbarAction.WORKSPACE, confirmAction(OcrPostSelectionAction.OPEN_WORKSPACE))
+    }
+
+    @Test
+    fun `the primary action's button is the accented one and confirm runs it`() {
+        val actions = mutableListOf<CaptureToolbarAction>()
+        val panel = panel(actions, CaptureToolbarAction.COPY_TEXT)
+
+        val primary = panel.primaryButton
+        assertEquals("Copy Text", primary?.text)
+        assertEquals("default", primary?.getClientProperty(FlatClientProperties.BUTTON_TYPE))
+        assertEquals("toolBarButton", panel.translateButton.getClientProperty(FlatClientProperties.BUTTON_TYPE))
+
+        panel.confirm()
+        assertEquals(listOf(CaptureToolbarAction.COPY_TEXT), actions)
+    }
+
+    @Test
+    fun `translate stays the accented default with the action toolbar setting`() {
+        val panel = panel(mutableListOf(), CaptureToolbarAction.TRANSLATE)
+        assertSame(panel.translateButton, panel.primaryButton)
+        assertEquals("default", panel.translateButton.getClientProperty(FlatClientProperties.BUTTON_TYPE))
+    }
+
+    @Test
+    fun `a primary action without a button still confirms, once there is a selection`() {
+        val actions = mutableListOf<CaptureToolbarAction>()
+        val panel = ScreenCapturePanel(
+            { actions += CaptureToolbarAction.TRANSLATE }, { actions += CaptureToolbarAction.COPY_TEXT },
+            { actions += CaptureToolbarAction.COPY_IMAGE }, { actions += CaptureToolbarAction.SAVE_IMAGE },
+            { actions += CaptureToolbarAction.RECROP }, { actions += CaptureToolbarAction.CANCEL },
+            { actions += CaptureToolbarAction.WORKSPACE },
+            primaryAction = CaptureToolbarAction.COPY_IMAGE,
+        )
+        assertNull(panel.primaryButton)
+
+        panel.render(ScreenCaptureState(BufferedImage(100, 80, BufferedImage.TYPE_INT_RGB)))
+        panel.confirm()
+        assertTrue(actions.isEmpty(), "nothing to capture before a selection exists")
+
+        panel.render(
+            ScreenCaptureState(
+                BufferedImage(100, 80, BufferedImage.TYPE_INT_RGB),
+                selection = Rectangle(10, 10, 20, 20),
+                mode = CaptureMode.SELECTED,
+            )
+        )
+        panel.confirm()
+        assertEquals(listOf(CaptureToolbarAction.COPY_IMAGE), actions)
+    }
+
+    private fun panel(actions: MutableList<CaptureToolbarAction>, primary: CaptureToolbarAction) =
+        ScreenCapturePanel(
+            { actions += CaptureToolbarAction.TRANSLATE }, { actions += CaptureToolbarAction.COPY_TEXT },
+            { actions += CaptureToolbarAction.COPY_IMAGE }, { actions += CaptureToolbarAction.SAVE_IMAGE },
+            { actions += CaptureToolbarAction.RECROP }, { actions += CaptureToolbarAction.CANCEL },
+            { actions += CaptureToolbarAction.WORKSPACE },
+            primaryAction = primary,
+        ).apply {
+            render(
+                ScreenCaptureState(
+                    BufferedImage(100, 80, BufferedImage.TYPE_INT_RGB),
+                    selection = Rectangle(10, 10, 20, 20),
+                    mode = CaptureMode.SELECTED,
+                )
+            )
+        }
+
     private class Harness(initial: ScreenCaptureState) {
         var state = initial
-        val commits = mutableListOf<Boolean>()
+        var confirms = 0
         val controller: ScreenCaptureController = ScreenCaptureController(
             currentState = initial,
             onStateChanged = {
@@ -183,7 +259,7 @@ class CaptureOverlayRedesignTest {
                 controller.updateState(it)
             },
             selectionBounds = { Dimension(200, 100) },
-            onSelectionCommitted = { commits += it },
+            onConfirm = { confirms++ },
         )
     }
 
@@ -194,8 +270,8 @@ class CaptureOverlayRedesignTest {
         showButtons = mode == CaptureMode.SELECTED,
     )
 
-    private fun mouse(component: JPanel, id: Int, x: Int, y: Int, shift: Boolean = false) = MouseEvent(
-        component, id, System.currentTimeMillis(), if (shift) InputEvent.SHIFT_DOWN_MASK else 0,
+    private fun mouse(component: JPanel, id: Int, x: Int, y: Int) = MouseEvent(
+        component, id, System.currentTimeMillis(), 0,
         x, y, 1, false, MouseEvent.BUTTON1,
     )
 }

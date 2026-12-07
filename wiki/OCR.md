@@ -10,27 +10,27 @@ Workflows differ only in where the image comes from and what happens to the text
 so the text being selected stays readable. A hint at the top of the display under the pointer says
 how to select and how to leave.
 
-- Drag to select. Pressing outside the selection starts a new one; it never throws the capture
-  away.
+- Drag to select. Releasing the mouse only finishes the selection: nothing is captured yet.
+- Drag inside the selection to move it, or drag an edge or corner to resize it. Pressing away from
+  the selection starts a new one; it never throws the capture away.
 - Arrow keys move the selection by one pixel, or ten with **Shift**. **Ctrl+arrows** resize it.
 - The size badge shows real pixels. On a scaled display the crop comes from the display's full
   resolution, so OCR sees every pixel.
-- **Esc** cancels.
+- **Enter** or a double-click on the selection confirms it. **Esc** cancels.
 
-What happens after the selection follows **Settings → OCR → After selecting a screen region**:
+The toolbar beside the selection offers Translate, Copy Text, Workspace and Cancel. The **⋯** menu
+holds Copy Image, Save Image and Re-crop. **Settings → OCR → Confirming a screen selection**
+chooses what Enter and a double-click do, and that action's button is the highlighted one:
 
-| Setting | Result |
+| Setting | Confirming |
 |---|---|
-| **Show the action toolbar** | Choose from Translate, Copy Text, Workspace and Cancel. The **⋯** menu holds Copy Image, Save Image and Re-crop. This is the default. |
-| **Translate the recognized text** | Recognize and translate immediately, using the configured destination. |
-| **Copy recognized text** | Recognize and copy the text. No translation window opens. |
-| **Copy the selected image** | Put the image on the clipboard. OCR does not run. |
-| **Open the OCR Workspace** | Send the image to the OCR Workspace and recognize it there. |
+| **Show the action toolbar** | Translates, like the Translate button. This is the default. |
+| **Translate the recognized text** | Recognizes and translates, using the configured destination. |
+| **Copy recognized text** | Recognizes and copies the text. No translation window opens. |
+| **Copy the selected image** | Puts the image on the clipboard. OCR does not run. |
+| **Open the OCR Workspace** | Sends the image to the OCR Workspace and recognizes it there. |
 
-With an immediate workflow, hold **Shift** while releasing the selection to show the action toolbar
-for that one capture. The saved workflow is unchanged.
-
-While an immediate workflow recognizes, a small **Recognizing text…** chip appears beside the
+While a Translate or Copy Text capture recognizes, a small **Recognizing text…** chip appears beside the
 capture after a moment. Its **Cancel** stops the request and puts the windows back.
 
 If recognition finds no text, fails or times out, the capture is not lost: the OCR Workspace opens

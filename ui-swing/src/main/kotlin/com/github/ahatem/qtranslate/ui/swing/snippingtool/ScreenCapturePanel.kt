@@ -4,6 +4,8 @@ import com.formdev.flatlaf.FlatClientProperties
 import com.github.ahatem.qtranslate.ui.swing.shared.util.withAlpha
 import java.awt.*
 import java.awt.geom.RoundRectangle2D
+import java.awt.event.ActionEvent
+import java.awt.event.KeyEvent
 import java.awt.image.BufferedImage
 import javax.swing.*
 
@@ -17,6 +19,11 @@ class ScreenCapturePanel(
     private val onWorkspace: (BufferedImage) -> Unit = {},
     private val buttonLabels: ButtonLabels = ButtonLabels(),
     private val buttonTooltips: ButtonTooltips = ButtonTooltips(),
+    /**
+     * What Enter and a double-click on the selection do. Its toolbar button, if it has one, is
+     * the accented one, so the toolbar shows what confirming the selection will do.
+     */
+    val primaryAction: CaptureToolbarAction = CaptureToolbarAction.TRANSLATE,
 ) : JLayeredPane() {
 
     data class ButtonLabels(
@@ -64,6 +71,31 @@ class ScreenCapturePanel(
      * capture.
      */
     val translateButton: JButton = createTranslateButton()
+
+    /**
+     * The accented toolbar button for [primaryAction]; null when the action has no button of its
+     * own (it lives in the "..." menu).
+     */
+    var primaryButton: JButton? = null
+        private set
+
+    /** Runs [primaryAction], as Enter or a double-click on the selection does. */
+    fun confirm() = trigger(primaryAction)
+
+    /**
+     * Makes Enter in [rootPane]'s window confirm the selection. This is a plain binding rather
+     * than a default button: the primary action may have no button, or lose it to the compact
+     * toolbar's menu, where a default button would stop answering. [trigger] ignores it until a
+     * selection exists, and Space still presses a focused toolbar button.
+     */
+    fun installConfirmKey(rootPane: JRootPane) {
+        rootPane.defaultButton = null
+        rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+            .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), CONFIRM_KEY)
+        rootPane.actionMap.put(CONFIRM_KEY, object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent?) = confirm()
+        })
+    }
 
     private val buttonsPanel: JPanel
     private val fullToolbarContents: List<Component>
@@ -223,16 +255,9 @@ class ScreenCapturePanel(
         g2d.fillRect(0, sel.y, sel.x, sel.height)
         g2d.fillRect(sel.x + sel.width, sel.y, width - (sel.x + sel.width), sel.height)
 
-        // A solid accent border with a thin light halo stays visible on dark and light content.
-        val accent = UIManager.getColor("Component.accentColor")
-            ?: UIManager.getColor("Component.focusedBorderColor")
-            ?: Color(0, 120, 215)
-        g2d.color = Color.WHITE.withAlpha(150)
-        g2d.stroke = BasicStroke(1f)
-        g2d.drawRect(sel.x - 2, sel.y - 2, sel.width + 3, sel.height + 3)
-        g2d.color = accent
-        g2d.stroke = BasicStroke(2f)
-        g2d.drawRect(sel.x - 1, sel.y - 1, sel.width + 1, sel.height + 1)
+        g2d.color = UIManager.getColor("Component.focusedBorderColor") ?: Color(0, 120, 215)
+        g2d.stroke = SELECTION_STROKE
+        g2d.drawRect(sel.x, sel.y, sel.width, sel.height)
 
         paintCornerHandles(g2d, sel)
         paintDimensionsLabel(g2d, sel)
@@ -327,6 +352,16 @@ class ScreenCapturePanel(
         val workspaceBtn = flatBtn(buttonLabels.workspace, buttonTooltips.workspace) { trigger(CaptureToolbarAction.WORKSPACE) }
         val cancelBtn    = flatBtn(buttonLabels.cancel,    buttonTooltips.cancel)    { onCancel() }
         selectionDependentButtons += listOf(translateBtn, copyTextBtn, workspaceBtn)
+        primaryButton = when (primaryAction) {
+            CaptureToolbarAction.TRANSLATE -> translateBtn
+            CaptureToolbarAction.COPY_TEXT -> copyTextBtn
+            CaptureToolbarAction.WORKSPACE -> workspaceBtn
+            else -> null
+        }
+        if (primaryButton !== translateBtn) {
+            translateBtn.putClientProperty(FlatClientProperties.BUTTON_TYPE, "toolBarButton")
+            primaryButton?.putClientProperty(FlatClientProperties.BUTTON_TYPE, "default")
+        }
 
         return object : JPanel() {
             override fun paintComponent(g: Graphics) {
@@ -484,6 +519,9 @@ class ScreenCapturePanel(
     private companion object {
         /** About 40% black. */
         val DIM_COLOR = Color(0, 0, 0, 102)
+        const val CONFIRM_KEY = "ocrCapture_confirm"
+        /** The dashed selection border. */
+        val SELECTION_STROKE = BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f, floatArrayOf(4f, 4f), 0f)
         val MORE_ACTIONS = listOf(
             CaptureToolbarAction.COPY_IMAGE,
             CaptureToolbarAction.SAVE_IMAGE,

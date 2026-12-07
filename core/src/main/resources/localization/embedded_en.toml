@@ -626,8 +626,8 @@ dict_auto_lookup_hint = "Automatically look up single words in the dictionary wh
 
 [settings_ocr]
 workflow_group = "Workflow"
-post_action = "After selecting a screen region"
-post_action_hint = "Hold Shift as you release the selection to show the action toolbar just this once."
+post_action = "Confirming a screen selection"
+post_action_hint = "After you draw a selection you can still move and resize it. Enter, a double-click on the selection or its highlighted toolbar button then runs this action, and the other actions stay on the toolbar. With the action toolbar, confirming translates."
 post_show_actions = "Show the action toolbar"
 post_translate = "Translate the recognized text"
 post_copy_text = "Copy recognized text"
@@ -881,8 +881,7 @@ save_image_filter = "PNG Image (*.png)"
 more_actions = "More actions"
 workspace = "Workspace"
 workspace_tooltip = "Open the capture in the OCR Workspace"
-hint = "Drag to select text. Press Esc to cancel."
-hint_shift = "Drag to select text. Hold Shift while releasing to choose an action. Press Esc to cancel."
+hint = "Drag to select text, then move or resize it. Press Enter or double-click to confirm, or Esc to cancel."
 
 [ocr_workspace]
 default_tooltip = "Screen OCR — Default action: %s"
