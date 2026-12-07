@@ -504,15 +504,11 @@ class OcrWorkspaceDialog(
         // covering the card, and doLayout() positions both children
         // declaratively — no listeners to chase pointer movement.
         var overflow = false
-        val overlay = object : JLayeredPane() {
+        val overlay = object : FloatingControlsPane() {
             init {
-                isOpaque = false
-                add(imageScroll)
-                add(zoom)
-                add(busyCard)
-                setLayer(imageScroll, JLayeredPane.DEFAULT_LAYER)
-                setLayer(zoom, JLayeredPane.POPUP_LAYER)
-                setLayer(busyCard, JLayeredPane.POPUP_LAYER)
+                add(imageScroll, JLayeredPane.DEFAULT_LAYER)
+                add(zoom, JLayeredPane.POPUP_LAYER)
+                add(busyCard, JLayeredPane.POPUP_LAYER)
             }
 
             override fun doLayout() {
@@ -1369,6 +1365,22 @@ private class HeadingRow(private val title: JComponent, private val status: JCom
         title.setBounds(if (ltr) 0 else width - titleWidth, 0, titleWidth, height)
         status?.setBounds(if (ltr) width - statusWidth else 0, 0, statusWidth, height)
     }
+}
+
+/**
+ * A layered pane whose children overlap: controls float over the image below them.
+ *
+ * JLayeredPane decides whether its children may overlap only when one is added, from the layer
+ * it has by then, and setLayer() never asks again. Children added first and layered afterwards
+ * leave it believing nothing overlaps, so a repaint of the image paints straight over the floating
+ * controls, which then reappear only where the pointer makes them repaint. Saying so here keeps
+ * every repaint going through this pane, in layer order, however the children were added. It
+ * also stops the viewport underneath from blitting pixels that include the controls.
+ */
+internal open class FloatingControlsPane : JLayeredPane() {
+    init { isOpaque = false }
+
+    override fun isOptimizedDrawingEnabled(): Boolean = false
 }
 
 /** How the workspace starts when it is opened on its own, without a capture. */
