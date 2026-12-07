@@ -35,7 +35,7 @@ import com.github.ahatem.qtranslate.ui.swing.shared.icon.IconSet
  * Wrap all state-driven UI updates in [withoutTrigger] to prevent listener
  * callbacks from firing while the UI is being populated from state.
  */
-abstract class SettingsPanel : JPanel(), Renderable<SettingsState> {
+abstract class SettingsPanel : JPanel(), Renderable<SettingsState>, Scrollable {
 
     /**
      * One searchable setting.
@@ -84,6 +84,27 @@ abstract class SettingsPanel : JPanel(), Renderable<SettingsState> {
         gb.defaultAnchor(GridBagConstraints.LINE_START)
         gb.defaultFill(GridBagConstraints.NONE)
     }
+
+    // -------------------------------------------------------------------------
+    // Scrolling
+    // -------------------------------------------------------------------------
+
+    /*
+     * A page is as wide as the area showing it, and only ever scrolls vertically.
+     *
+     * The page sits in a scroll pane with no horizontal bar. Without this, a page whose rows asked
+     * for more width than the dialog had was laid out at that width anyway and cut off at the
+     * trailing edge, which is how the hotkeys page lost the end of "Reset All to Defaults" and its
+     * preset picker ran out of sight. Tracking the width hands the rows the room there is, so
+     * wrapping rows wrap and stretching rows stretch to the edge they can actually reach.
+     */
+    override fun getPreferredScrollableViewportSize(): Dimension = preferredSize
+    override fun getScrollableUnitIncrement(visibleRect: Rectangle, orientation: Int, direction: Int): Int =
+        UIScale.scale(16)
+    override fun getScrollableBlockIncrement(visibleRect: Rectangle, orientation: Int, direction: Int): Int =
+        if (orientation == SwingConstants.VERTICAL) visibleRect.height else visibleRect.width
+    override fun getScrollableTracksViewportWidth(): Boolean = true
+    override fun getScrollableTracksViewportHeight(): Boolean = false
 
     // -------------------------------------------------------------------------
     // Safe state dispatch

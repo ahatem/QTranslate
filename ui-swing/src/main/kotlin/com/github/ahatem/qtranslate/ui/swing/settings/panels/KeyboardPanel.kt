@@ -374,6 +374,8 @@ class KeyboardPanel(
         const val CHIP_PADDING_X = 9
         const val CHIP_GAP = 4
         const val TABLE_PREFERRED_WIDTH = 580
+        /** The narrowest the command list may be drawn before the page stops shrinking it. */
+        const val MIN_LIST_WIDTH = 360
         /** Marks a row that takes part in a conflict without relying on colour alone. */
         const val CONFLICT_GLYPH = "⚠ "
     }
@@ -691,6 +693,9 @@ class KeyboardPanel(
                 UIScale.scale(ROW_HEIGHT) * LIST_VISIBLE_ROWS +
                     table.tableHeader.preferredSize.height + UIScale.scale(2)
             )
+            // A page narrower than its rows is laid out from minimum sizes, and a scroll pane's
+            // minimum is a few pixels: the list kept its height only while the page was wide.
+            minimumSize = Dimension(UIScale.scale(MIN_LIST_WIDTH), preferredSize.height)
         }
         installWheelForwarding(listScroll)
 
@@ -748,17 +753,19 @@ class KeyboardPanel(
      *
      * The filter and the three buttons answer two halves of the same question, which commands
      * are showing and what can be done to the selected one, so they belong on one line rather
-     * than on opposite sides of a forty-row list.
+     * than on opposite sides of a forty-row list. When the page is too narrow for that line, the
+     * actions move under the filter instead of being cut off ([EdgesOrStackedLayout]).
      */
-    private fun buildToolbar(): JPanel = JPanel(BorderLayout(UIScale.scale(8), 0)).apply {
+    private fun buildToolbar(): JPanel = JPanel(
+        EdgesOrStackedLayout(UIScale.scale(8), UIScale.scale(4))
+    ).apply {
         isOpaque = false
         add(
             JPanel(FlowLayout(FlowLayout.LEADING, UIScale.scale(6), 0)).apply {
                 isOpaque = false
                 add(JLabel(localizationManager.getString("settings_hotkeys.filter_label")))
                 add(buildFilterRow())
-            },
-            BorderLayout.LINE_START
+            }
         )
         add(
             JPanel(FlowLayout(FlowLayout.TRAILING, UIScale.scale(4), 0)).apply {
@@ -766,8 +773,7 @@ class KeyboardPanel(
                 add(editButton)
                 add(clearButton)
                 add(resetButton)
-            },
-            BorderLayout.LINE_END
+            }
         )
     }
 
@@ -800,12 +806,13 @@ class KeyboardPanel(
         }
 
         add(detailsTitle, BorderLayout.NORTH)
+        // Stretched across the page and aligned to the leading edge by the labels themselves, so
+        // the wrapped text starts on the right in a right-to-left interface.
         add(
-            JPanel().apply {
+            JPanel(BorderLayout(0, UIScale.scale(2))).apply {
                 isOpaque = false
-                layout = BoxLayout(this, BoxLayout.Y_AXIS)
-                add(detailsBody)
-                add(detailsRequirement)
+                add(detailsBody, BorderLayout.NORTH)
+                add(detailsRequirement, BorderLayout.CENTER)
             },
             BorderLayout.CENTER
         )
@@ -1176,7 +1183,7 @@ class KeyboardPanel(
             )
         }
         val header = localizationManager.getString("settings_hotkeys.conflict_warning")
-        conflictHint.text = htmlText((listOf(header) + lines).joinToString("\n"))
+        conflictHint.text = htmlText((listOf(header) + lines).joinToString("\n"), conflictHint.font)
         conflictHint.isVisible = true
     }
 
@@ -1193,7 +1200,8 @@ class KeyboardPanel(
                     CommandFilter.UNASSIGNED -> "settings_hotkeys.filter_empty_unassigned"
                     else -> "settings_hotkeys.filter_empty_conflicts"
                 }
-            )
+            ),
+            emptyHint.font,
         )
         emptyHint.isVisible = true
     }
@@ -1204,7 +1212,7 @@ class KeyboardPanel(
             detailsText = localizationManager.getString("settings_hotkeys.details_placeholder")
             detailsTitle.text = ""
             detailsTitle.isVisible = false
-            detailsBody.text = htmlText(detailsText)
+            detailsBody.text = htmlText(detailsText, detailsBody.font)
             detailsRequirement.text = ""
             detailsRequirement.isVisible = false
             detailsPanel.revalidate()
@@ -1233,9 +1241,9 @@ class KeyboardPanel(
 
         detailsTitle.text = actionDisplayName(action)
         detailsTitle.isVisible = true
-        detailsBody.text = htmlText(descriptionFor(action))
+        detailsBody.text = htmlText(descriptionFor(action), detailsBody.font)
         val note = listOfNotNull(requirement, conflictNote).joinToString("\n")
-        detailsRequirement.text = if (note.isEmpty()) "" else htmlText(note)
+        detailsRequirement.text = if (note.isEmpty()) "" else htmlText(note, detailsRequirement.font)
         detailsRequirement.isVisible = note.isNotEmpty()
         detailsPanel.revalidate()
     }
@@ -1340,18 +1348,23 @@ class KeyboardPanel(
         else -> null
     }
 
-    /** Wraps text for a [JLabel], honouring the panel's reading direction. */
-    private fun htmlText(text: String): String {
-        val escaped = text
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\n", "<br>")
+    /**
+     * Wraps text for a [JLabel], honouring the panel's reading direction.
+     *
+     * The breaks are computed from [measureFont] at the page's hint measure rather than left to a
+     * CSS `width`: Swing's HTML renderer converts CSS pixels at 96/72, so a 520px body drew about
+     * 690 pixels wide and pushed the whole page past the settings viewport. Breaking here keeps a
+     * description exactly as wide as every other explanation on the page.
+     */
+    private fun htmlText(text: String, measureFont: Font = font): String {
+        val lines = wrapToMeasure(text, measureFont, UIScale.scale(HINT_WIDTH))
+        val escaped = lines.joinToString("<br>") {
+            it.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        }
         val leftToRight = componentOrientation.isLeftToRight
         val dir = if (leftToRight) "ltr" else "rtl"
         val align = if (leftToRight) "left" else "right"
-        val width = UIScale.scale(520)
-        return "<html><body dir='$dir' style='width:${width}px; text-align:$align'>$escaped</body></html>"
+        return "<html><body dir='$dir' style='text-align:$align'>$escaped</body></html>"
     }
 
     private fun scopeLabel(scope: HotkeyScope): String = when (scope) {
@@ -2049,4 +2062,100 @@ class KeyboardPanel(
         }
     }
 
+}
+
+/**
+ * Two groups on one line, at opposite edges, or on two lines when the line is too short.
+ *
+ * The hotkeys toolbar holds the list filter and the three actions on the selection. At the
+ * default dialog size they share a line; in a narrower dialog, a larger interface scale or a
+ * language with longer words they did not fit, and the line was clipped at the trailing edge,
+ * which cut "Reset All to Defaults" in half. Stacking keeps every control whole: the filter stays
+ * at the leading edge and the actions move under it, still at the trailing edge where the eye
+ * left them.
+ *
+ * The height depends on the width the container was given, so a change of arrangement asks the
+ * hierarchy to lay out again once; the arrangement it reported is what stops that from repeating.
+ */
+internal class EdgesOrStackedLayout(
+    private val horizontalGap: Int,
+    private val verticalGap: Int,
+) : LayoutManager {
+
+    /** Whether the last size this layout reported was the stacked one. */
+    private var reportedStacked = false
+
+    override fun addLayoutComponent(name: String?, comp: Component) = Unit
+    override fun removeLayoutComponent(comp: Component) = Unit
+
+    private fun groups(parent: Container): List<Component> =
+        parent.components.filter { it.isVisible }.take(2)
+
+    private fun lineWidth(groups: List<Component>): Int =
+        groups.sumOf { it.preferredSize.width } + horizontalGap * (groups.size - 1).coerceAtLeast(0)
+
+    private fun stacks(parent: Container, groups: List<Component>): Boolean {
+        val available = parent.width - parent.insets.left - parent.insets.right
+        return groups.size == 2 && parent.width > 0 && available < lineWidth(groups)
+    }
+
+    private fun size(parent: Container, width: (Component) -> Int): Dimension {
+        val groups = groups(parent)
+        val insets = parent.insets
+        val stacked = stacks(parent, groups)
+        reportedStacked = stacked
+        val heights = groups.map { it.preferredSize.height }
+        val w = if (stacked) groups.maxOfOrNull(width) ?: 0
+        else groups.sumOf(width) + horizontalGap * (groups.size - 1).coerceAtLeast(0)
+        val h = if (stacked) heights.sum() + verticalGap else heights.maxOrNull() ?: 0
+        return Dimension(w + insets.left + insets.right, h + insets.top + insets.bottom)
+    }
+
+    override fun preferredLayoutSize(parent: Container): Dimension = size(parent) { it.preferredSize.width }
+
+    override fun minimumLayoutSize(parent: Container): Dimension {
+        val groups = groups(parent)
+        val insets = parent.insets
+        val stacked = stacks(parent, groups)
+        val heights = groups.map { it.preferredSize.height }
+        val h = if (stacked || groups.size < 2) heights.sum() + if (stacked) verticalGap else 0
+        else heights.maxOrNull() ?: 0
+        // The narrowest the toolbar can be is the wider group on a line of its own.
+        val w = groups.maxOfOrNull { it.preferredSize.width } ?: 0
+        return Dimension(w + insets.left + insets.right, h + insets.top + insets.bottom)
+    }
+
+    override fun layoutContainer(parent: Container) {
+        val groups = groups(parent)
+        if (groups.isEmpty()) return
+        val insets = parent.insets
+        val left = insets.left
+        val right = parent.width - insets.right
+        val leftToRight = parent.componentOrientation.isLeftToRight
+        val stacked = stacks(parent, groups)
+
+        fun place(group: Component, y: Int, atLeadingEdge: Boolean) {
+            val d = group.preferredSize
+            val w = minOf(d.width, right - left)
+            val x = if (atLeadingEdge == leftToRight) left else right - w
+            group.setBounds(x, y, w, d.height)
+        }
+
+        if (stacked) {
+            place(groups[0], insets.top, atLeadingEdge = true)
+            place(groups[1], insets.top + groups[0].preferredSize.height + verticalGap, atLeadingEdge = false)
+        } else {
+            val height = groups.maxOf { it.preferredSize.height }
+            groups.forEachIndexed { index, group ->
+                val d = group.preferredSize
+                place(group, insets.top + (height - d.height) / 2, atLeadingEdge = index == 0)
+            }
+        }
+
+        // The height reported before this width was known was for the other arrangement.
+        if (stacked != reportedStacked) {
+            reportedStacked = stacked
+            SwingUtilities.invokeLater { parent.revalidate() }
+        }
+    }
 }
