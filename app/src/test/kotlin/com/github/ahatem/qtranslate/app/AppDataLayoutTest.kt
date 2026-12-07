@@ -180,6 +180,27 @@ class AppDataLayoutTest {
     }
 
     @Test
+    fun `an unwritable portable copy names the earlier data it is not using`() {
+        // A 1.5.x copy in a read-only folder kept its data in %APPDATA%. Updated in place from the
+        // portable ZIP, it gains the marker: it must still not switch location, but the failure has
+        // to say where the user's settings are and how to reach them.
+        distributionWithMarker()
+        writeMutableState(installedRoot)
+        val launcher = File(distributionRoot, "QTranslate.exe").path
+
+        val failure = assertFailsWith<AppDataLayoutException> {
+            AppDataLayout.resolve(
+                windowsEnvironment(launcherPath = launcher).copy(writable = { false }),
+                AppDataLayout.KEEP_INSTALLED_DATA
+            )
+        }.message!!
+
+        assertTrue(failure.contains(distributionRoot.absolutePath))
+        assertTrue(failure.contains(installedRoot.absolutePath))
+        assertTrue(failure.contains("portable.flag"))
+    }
+
+    @Test
     fun `writability is never consulted to decide between roots`() {
         // The rule the old code broke: it asked canWrite() and then chose a mode. Here the answer is
         // only ever a complaint about the directory already chosen, so it cannot influence which

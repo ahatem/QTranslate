@@ -174,7 +174,7 @@ object AppDataLayout {
             return ResolvedAppData(
                 mode = AppDataMode.PORTABLE,
                 installationRoot = distributionRoot,
-                userDataRoot = prepareUserDataRoot(distributionRoot, environment.writable)
+                userDataRoot = preparePortableRoot(distributionRoot, environment)
             )
         }
 
@@ -283,6 +283,30 @@ object AppDataLayout {
         }
         return directory
     }
+
+    /**
+     * Prepares a portable copy's own folder, and says where earlier data is when that fails.
+     *
+     * The portable ZIP ships [PORTABLE_MARKER]. A 1.5.x copy unpacked into a read-only folder such as
+     * Program Files kept its data in the per-user location, so the same folder updated in place is
+     * now portable and unwritable, and the user's settings are somewhere the error never mentioned.
+     * The location is still not switched, for the reason [prepareUserDataRoot] gives; the message
+     * names the data and the one change that reaches it.
+     */
+    private fun preparePortableRoot(distributionRoot: File, environment: Environment): File =
+        try {
+            prepareUserDataRoot(distributionRoot, environment.writable)
+        } catch (failure: AppDataLayoutException) {
+            val installedRoot = installedUserDataRoot(environment)
+            if (!environment.mutableStatePresent(installedRoot)) throw failure
+            throw AppDataLayoutException(
+                failure.message.orEmpty() + "\n\n" +
+                    "Settings from an earlier QTranslate are in:\n  ${installedRoot.absolutePath}\n" +
+                    "To keep using them from this folder, delete $PORTABLE_MARKER beside QTranslate " +
+                    "and start it again.",
+                failure
+            )
+        }
 
     /**
      * Writes [PORTABLE_MARKER] so an adopted legacy layout keeps resolving as portable.
