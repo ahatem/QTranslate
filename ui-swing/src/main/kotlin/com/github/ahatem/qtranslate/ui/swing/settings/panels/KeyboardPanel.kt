@@ -1559,14 +1559,17 @@ class KeyboardPanel(
             override fun minimumLayoutSize(parent: Container) = preferredLayoutSize(parent)
 
             override fun layoutContainer(parent: Container) {
+                // Right to left, the first key reads at the right: the same band filled from its
+                // left edge in reverse order, so every chip stays inside the centred band.
                 val mirrored = !parent.componentOrientation.isLeftToRight
                 var x = ((parent.width - parent.bandWidth) / 2).coerceAtLeast(0)
                 val y = ((parent.height - parent.bandHeight) / 2).coerceAtLeast(0)
-                for (index in 0 until parent.componentCount) {
+                val order = (0 until parent.componentCount).let { if (mirrored) it.reversed() else it }
+                for (index in order) {
                     val child = parent.getComponent(index)
                     val size = child.preferredSize
                     child.setBounds(x, y, size.width, size.height)
-                    x += if (mirrored) -(size.width + gap) else size.width + gap
+                    x += size.width + gap
                 }
             }
         }
