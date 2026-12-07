@@ -539,13 +539,13 @@ recorder_reserved_capture_key = "Enter und Esc sind für den Erfassungsdialog re
 
 
 [settings_translation]
-behavior_group = "Verhalten"
+behavior_group = "Eingabe & Ausgabe"
 instant_translation = "Sofortübersetzung (während des Tippens)"
 instant_hint = "Löst die Übersetzung automatisch aus, wenn Sie aufhören zu tippen."
 spell_check_input = "Rechtschreibprüfung bei der Eingabe"
 extra_output_group = "Zusätzliche Ausgabe"
 extra_output_type = "Typ:"
-extra_output_hint = "Zeigt ein zweites Ergebnisfeld unter der Hauptausgabe an."
+extra_output_hint = "Fügt ein zweites Ergebnis hinzu, etwa eine Rückübersetzung, eine Zusammenfassung oder eine Umschreibung. Wo es erscheint, legen Sie im Fensterlayout fest."
 extra_output_source = "Quelle:"
 source_use_translated = "Übersetzten Text verwenden"
 source_use_input = "Eingabetext verwenden"

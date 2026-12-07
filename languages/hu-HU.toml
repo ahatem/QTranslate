@@ -535,13 +535,13 @@ recorder_reserved_capture_key = "Az Enter és az Escape a rögzítési párbesz�
 
 
 [settings_translation]
-behavior_group = "Viselkedés"
+behavior_group = "Bevitel és kimenet"
 instant_translation = "Azonnali fordítás (gépelés közben fordít)"
 instant_hint = "Automatikusan lefordítja, miután abbahagyja a gépelést."
 spell_check_input = "Kapcsolja be a helyesírás-ellenőrzést a bevitelnél"
 extra_output_group = "Extra kimenet"
 extra_output_type = "Típus:"
-extra_output_hint = "Egy másodlagos eredmény panelt jelenít meg a fő fordítási kimenet alatt."
+extra_output_hint = "Másodlagos eredményt ad hozzá, például visszafordítást, összefoglalót vagy átírást. Hogy hol jelenik meg, az ablakelrendezésben állítható be."
 extra_output_source = "Forrás:"
 source_use_translated = "Használja a lefordított szöveget"
 source_use_input = "Használja a bemeneti szöveget"

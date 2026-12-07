@@ -539,13 +539,13 @@ recorder_reserved_capture_key = "Enter и Esc зарезервированы д�
 
 
 [settings_translation]
-behavior_group = "Поведение"
+behavior_group = "Ввод и вывод"
 instant_translation = "Мгновенный перевод (при вводе)"
 instant_hint = "Запускает перевод автоматически после завершения набора текста."
 spell_check_input = "Проверка орфографии при вводе"
 extra_output_group = "Дополнительный вывод"
 extra_output_type = "Тип:"
-extra_output_hint = "Показывает панель со вторым результатом под основным выводом."
+extra_output_hint = "Добавляет второй результат, например обратный перевод, резюме или рерайт. Где он показан, задаётся в макете окна."
 extra_output_source = "Источник:"
 source_use_translated = "Использовать перевод"
 source_use_input = "Использовать входной текст"

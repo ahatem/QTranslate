@@ -539,13 +539,13 @@ recorder_reserved_capture_key = "Enter と Esc はキャプチャ ダイアロ�
 
 
 [settings_translation]
-behavior_group = "動作"
+behavior_group = "入力と出力"
 instant_translation = "即時翻訳 (入力中に翻訳)"
 instant_hint = "入力が止まると自動的に翻訳を開始します。"
 spell_check_input = "入力時のスペルチェックを有効にする"
 extra_output_group = "追加出力"
 extra_output_type = "タイプ:"
-extra_output_hint = "メイン翻訳出力の下にサブ結果パネルを表示します。"
+extra_output_hint = "逆翻訳、要約、書き換えなどのサブ結果を追加します。表示場所はウィンドウレイアウトで設定します。"
 extra_output_source = "ソース:"
 source_use_translated = "翻訳後のテキストを使用"
 source_use_input = "入力テキストを使用"

@@ -539,13 +539,13 @@ recorder_reserved_capture_key = "Enter ও Esc ক্যাপচার ডা�
 
 
 [settings_translation]
-behavior_group = "আচরণ (Behavior)"
+behavior_group = "ইনপুট ও আউটপুট"
 instant_translation = "তাত্ক্ষণিক অনুবাদ (টাইপ করার সাথে সাথে)"
 instant_hint = "আপনি টাইপ করা বন্ধ করার সাথে সাথে স্বয়ংক্রিয়ভাবে অনুবাদ শুরু হয়।"
 spell_check_input = "ইনপুটে বানান যাচাই সক্রিয় করুন"
 extra_output_group = "অতিরিক্ত আউটপুট"
 extra_output_type = "ধরণ:"
-extra_output_hint = "মূল অনুবাদের নিচে একটি দ্বিতীয় ফলাফল প্যানেল দেখায়।"
+extra_output_hint = "একটি দ্বিতীয় ফলাফল যোগ করে, যেমন উল্টো অনুবাদ, সারসংক্ষেপ বা পুনরায় লেখা। এটি কোথায় দেখাবে তা উইন্ডো লেআউটে ঠিক করা হয়।"
 extra_output_source = "উৎস:"
 source_use_translated = "অনুবাদিত লেখা ব্যবহার করুন"
 source_use_input = "ইনপুট লেখা ব্যবহার করুন"

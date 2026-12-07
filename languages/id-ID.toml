@@ -544,13 +544,13 @@ recorder_reserved_capture_key = "Enter dan Escape dicadangkan untuk dialog tangk
 
 
 [settings_translation]
-behavior_group = "Perilaku"
+behavior_group = "Input & Output"
 instant_translation = "Terjemahan instan (terjemahkan saat mengetik)"
 instant_hint = "Memicu penerjemahan secara otomatis setelah Anda berhenti mengetik."
 spell_check_input = "Aktifkan pemeriksaan ejaan pada masukan"
 extra_output_group = "Keluaran Tambahan"
 extra_output_type = "Jenis:"
-extra_output_hint = "Menampilkan panel hasil sekunder di bawah keluaran terjemahan utama."
+extra_output_hint = "Menambahkan hasil kedua, seperti terjemahan balik, ringkasan, atau penulisan ulang. Tempat munculnya diatur di tata letak jendela."
 extra_output_source = "Sumber:"
 source_use_translated = "Gunakan teks terjemahan"
 source_use_input = "Gunakan teks masukan"

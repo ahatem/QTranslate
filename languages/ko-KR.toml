@@ -529,13 +529,13 @@ global_scope_hint = "전역 단축키를 끄면 QTranslate 밖에서 동작하�
 recorder_reserved_capture_key = "Enter와 Esc는 캡처 대화 상자용으로 예약되어 있습니다. Ctrl+Enter처럼 보조 키를 함께 사용하세요"
 
 [settings_translation]
-behavior_group = "동작"
+behavior_group = "입력 및 출력"
 instant_translation = "실시간 번역 (입력하는 동안 번역)"
 instant_hint = "입력을 멈추면 자동으로 번역을 실행합니다."
 spell_check_input = "입력창 맞춤법 검사 활성화"
 extra_output_group = "추가 출력"
 extra_output_type = "유형:"
-extra_output_hint = "기본 번역 출력창 아래에 보조 결과 패널을 표시합니다."
+extra_output_hint = "역번역, 요약, 다시 쓰기 같은 보조 결과를 추가합니다. 표시 위치는 창 레이아웃에서 설정합니다."
 extra_output_source = "소스:"
 source_use_translated = "번역된 텍스트 사용"
 source_use_input = "입력 텍스트 사용"

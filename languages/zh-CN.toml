@@ -539,13 +539,13 @@ recorder_reserved_capture_key = "Enter 和 Escape 是截取对话框的保留键
 
 
 [settings_translation]
-behavior_group = "行为"
+behavior_group = "输入与输出"
 instant_translation = "即时翻译 (随输随译)"
 instant_hint = "在您停止输入后自动触发翻译。"
 spell_check_input = "启用输入框拼写检查"
 extra_output_group = "额外输出"
 extra_output_type = "类型："
-extra_output_hint = "在主翻译输出下方显示次要结果面板。"
+extra_output_hint = "添加第二个结果，例如回译、摘要或改写。显示位置在窗口布局中设置。"
 extra_output_source = "来源："
 source_use_translated = "使用翻译后的文本"
 source_use_input = "使用输入的原文"

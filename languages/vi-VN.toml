@@ -542,13 +542,13 @@ recorder_reserved_capture_key = "Enter và Escape được dành riêng cho hộ
 
 
 [settings_translation]
-behavior_group = "Hành vi"
+behavior_group = "Đầu vào và đầu ra"
 instant_translation = "Dịch tức thì (dịch ngay khi gõ)"
 instant_hint = "Tự động kích hoạt dịch sau khi bạn ngừng gõ."
 spell_check_input = "Bật kiểm tra chính tả khi nhập"
 extra_output_group = "Đầu ra bổ sung"
 extra_output_type = "Loại:"
-extra_output_hint = "Hiển thị một bảng kết quả phụ bên dưới đầu ra bản dịch chính."
+extra_output_hint = "Thêm kết quả thứ hai, chẳng hạn bản dịch ngược, bản tóm tắt hoặc bản viết lại. Vị trí hiển thị được đặt trong bố cục cửa sổ."
 extra_output_source = "Nguồn:"
 source_use_translated = "Sử dụng văn bản đã dịch"
 source_use_input = "Sử dụng văn bản đầu vào"

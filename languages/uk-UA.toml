@@ -544,13 +544,13 @@ recorder_reserved_capture_key = "Enter і Escape зарезервовані дл
 
 
 [settings_translation]
-behavior_group = "Поведінка"
+behavior_group = "Введення й виведення"
 instant_translation = "Миттєвий переклад (під час набору тексту)"
 instant_hint = "Автоматично запускає переклад після того, як ви перестаєте набирати текст."
 spell_check_input = "Увімкнути перевірку орфографії під час вводу"
 extra_output_group = "Додатковий вивід"
 extra_output_type = "Тип:"
-extra_output_hint = "Показує панель другого результату під основним виводом перекладу."
+extra_output_hint = "Додає другий результат, наприклад зворотний переклад, короткий виклад або переписування. Де він показаний, задається в макеті вікна."
 extra_output_source = "Джерело:"
 source_use_translated = "Використовувати перекладений текст"
 source_use_input = "Використовувати текст вводу"

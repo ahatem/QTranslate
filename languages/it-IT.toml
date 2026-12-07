@@ -535,7 +535,7 @@ recorder_reserved_capture_key = "Enter ed Esc sono riservati alla finestra di ca
 
 
 [settings_translation]
-behavior_group = "Comportamento"
+behavior_group = "Input e output"
 instant_translation = "Traduzione istantanea (traduci mentre scrivi)"
 instant_hint = "Quando smetti di digitare attiva automaticamente la traduzione."
 auto_copy_translation = "Copia automatica traduzione"
@@ -546,7 +546,7 @@ auto_copy_hint = "Copia i risultati della traduzione completata negli appunti. L
 spell_check_input = "Abilita controllo ortografico testo inserito"
 extra_output_group = "Output extra"
 extra_output_type = "Tipo:"
-extra_output_hint = "Visualizza un pannello secondario dei risultati sotto l'output della traduzione principale."
+extra_output_hint = "Aggiunge un secondo risultato, come una traduzione inversa, un riassunto o una riscrittura. Dove appare si imposta nel layout della finestra."
 extra_output_source = "Sorgente:"
 source_use_translated = "Usa testo tradotto"
 source_use_input = "Usa testo input"

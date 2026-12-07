@@ -539,13 +539,13 @@ recorder_reserved_capture_key = "Enter e Esc são reservados para o diálogo de 
 
 
 [settings_translation]
-behavior_group = "Comportamento"
+behavior_group = "Entrada e saída"
 instant_translation = "Tradução instantânea (ao digitar)"
 instant_hint = "Inicia a tradução automaticamente após você parar de digitar."
 spell_check_input = "Ativar corretor ortográfico na entrada"
 extra_output_group = "Saída Extra"
 extra_output_type = "Tipo:"
-extra_output_hint = "Mostra um painel secundário abaixo da saída principal de tradução."
+extra_output_hint = "Adiciona um segundo resultado, como uma tradução reversa, um resumo ou uma reescrita. Onde ele aparece é definido no layout da janela."
 extra_output_source = "Fonte:"
 source_use_translated = "Usar texto traduzido"
 source_use_input = "Usar texto original"

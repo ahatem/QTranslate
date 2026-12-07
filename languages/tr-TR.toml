@@ -537,13 +537,13 @@ recorder_reserved_capture_key = "Enter ve Escape yakalama iletişim kutusuna ayr
 
 
 [settings_translation]
-behavior_group = "Davranış"
+behavior_group = "Giriş ve Çıkış"
 instant_translation = "Anında çeviri (yazarken çevir)"
 instant_hint = "Yazmayı bıraktıktan sonra çeviriyi otomatik olarak tetikler."
 spell_check_input = "Girdi metninde yazım denetimini etkinleştir"
 extra_output_group = "Fazladan Çıktı"
 extra_output_type = "Tür:"
-extra_output_hint = "Ana çeviri çıktısının altında ikincil bir sonuç paneli gösterir."
+extra_output_hint = "Geri çeviri, özet veya yeniden yazım gibi ikinci bir sonuç ekler. Nerede görüneceği pencere düzeninde ayarlanır."
 extra_output_source = "Kaynak:"
 source_use_translated = "Çevrilmiş metni kullan"
 source_use_input = "Girdi metnini kullan"
