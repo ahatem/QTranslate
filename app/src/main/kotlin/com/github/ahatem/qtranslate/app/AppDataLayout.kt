@@ -110,7 +110,7 @@ object AppDataLayout {
         val environment: (String) -> String? = { null },
         val markerExists: (File) -> Boolean = { it.isFile },
         val mutableStatePresent: (File) -> Boolean = ::hasMutableState,
-        val writable: (File) -> Boolean = { it.canWrite() },
+        val writable: (File) -> Boolean = ::canCreateFilesIn,
         val installedChoiceRecorded: (File) -> Boolean = { File(it, MODE_DECISION_FILE).isFile }
     )
 
@@ -319,3 +319,14 @@ object AppDataLayout {
         AppDataLayout::class.java.protectionDomain?.codeSource?.location?.toURI()?.let(::File)
     }.getOrNull()
 }
+
+/**
+ * Whether a file can actually be created in [directory]. `File.canWrite()` reads only the read-only
+ * attribute on Windows, so a folder that permissions protect, such as Program Files, passed it and
+ * the application then started without being able to save anything.
+ */
+internal fun canCreateFilesIn(directory: File): Boolean = runCatching {
+    val probe = File.createTempFile(".qtranslate-write-", ".tmp", directory)
+    probe.delete()
+    true
+}.getOrDefault(false)
