@@ -506,9 +506,9 @@ class OcrWorkspaceDialog(
         var overflow = false
         val overlay = object : FloatingControlsPane() {
             init {
-                add(imageScroll, JLayeredPane.DEFAULT_LAYER)
-                add(zoom, JLayeredPane.POPUP_LAYER)
-                add(busyCard, JLayeredPane.POPUP_LAYER)
+                addOnLayer(imageScroll, JLayeredPane.DEFAULT_LAYER)
+                addOnLayer(zoom, JLayeredPane.POPUP_LAYER)
+                addOnLayer(busyCard, JLayeredPane.POPUP_LAYER)
             }
 
             override fun doLayout() {
@@ -1381,6 +1381,16 @@ internal open class FloatingControlsPane : JLayeredPane() {
     init { isOpaque = false }
 
     override fun isOptimizedDrawingEnabled(): Boolean = false
+
+    /**
+     * Adds [child] on [layer]. Not `add(child, layer)`: from Kotlin a layer constant is an `Int`, so
+     * that call picks `add(Component, index)`, which leaves the child on the default layer under the
+     * opaque image, and the zoom controls never showed.
+     */
+    fun addOnLayer(child: Component, layer: Int) {
+        setLayer(child, layer)
+        add(child)
+    }
 }
 
 /** How the workspace starts when it is opened on its own, without a capture. */
