@@ -331,7 +331,9 @@ internal class PluginInstaller(
         result.snapshotFile?.let { snapshot ->
             snapshot.setWritable(true)
             if (!snapshot.delete()) {
-                logger.warn("Could not remove plugin snapshot ${snapshot.absolutePath}")
+                // Windows can hold the file until the loader's last class is collected; the
+                // stale-snapshot sweep at the next start removes it, so this is routine.
+                logger.debug("Plugin snapshot left for the next start's sweep: ${snapshot.name}")
             }
         }
     }
