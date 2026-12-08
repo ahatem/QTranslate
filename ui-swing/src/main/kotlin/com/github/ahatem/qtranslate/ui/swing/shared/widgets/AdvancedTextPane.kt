@@ -1,5 +1,6 @@
 package com.github.ahatem.qtranslate.ui.swing.shared.widgets
 
+import com.formdev.flatlaf.util.FontUtils
 import com.formdev.flatlaf.util.UIScale
 import com.github.ahatem.qtranslate.api.spellchecker.Correction
 import com.github.ahatem.qtranslate.ui.swing.shared.textpane.CorrectionHighlighter
@@ -121,6 +122,9 @@ class AdvancedTextPane(
     private var cachedCounterValue: Int = -1
     private var cachedCounterText: String = ""
     private var cachedDisabledFg: Color? = null
+    private var cachedHintFont: Font? = null
+    private var cachedHintBase: Font? = null
+    private var cachedHintText: String = ""
     private val paintInsets = Insets(0, 0, 0, 0)
 
     private val contextMenu: JPopupMenu by lazy { createContextMenu() }
@@ -339,7 +343,7 @@ class AdvancedTextPane(
             val ltr = componentOrientation.isLeftToRight
 
             if (hasHint) {
-                g2.font = font
+                g2.font = hintFont()
                 g2.color = disabledFg
                 val fm = g2.fontMetrics
                 val x = if (ltr) insets.left + 2 else width - insets.right - 2 - fm.stringWidth(hintText)
@@ -363,6 +367,25 @@ class AdvancedTextPane(
     }
 
     /** Derived once per font rather than on every paint — `deriveFont` is not free. */
+    /**
+     * The pane's font, or the composite font of its family when the pane's font cannot draw the
+     * hint. Typed text gets per-character fallback from the document; the hint is drawn directly,
+     * so a bundled Latin face would otherwise show Arabic or CJK hints as empty boxes.
+     */
+    private fun hintFont(): Font {
+        val base = font
+        cachedHintFont?.let { if (cachedHintBase === base && cachedHintText == hintText) return it }
+        val resolved =
+            if (base.canDisplayUpTo(hintText) == -1) base
+            else FontUtils.getCompositeFont(base.family, base.style, base.size)
+        cachedHintBase = base
+        cachedHintText = hintText
+        cachedHintFont = resolved
+        return resolved
+    }
+
+    internal fun hintFontForTest(): Font = hintFont()
+
     private fun counterFont(): Font {
         val base = font
         if (cachedCounterBase !== base || cachedCounterFont == null) {
