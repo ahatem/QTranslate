@@ -1,7 +1,5 @@
 package com.github.ahatem.qtranslate.ui.swing.settings.panels
 
-import com.formdev.flatlaf.util.UIScale
-import com.github.ahatem.qtranslate.api.language.LanguageCode
 import com.github.ahatem.qtranslate.core.localization.LocalizationManager
 import com.github.ahatem.qtranslate.core.settings.data.AutoCopyTranslation
 import com.github.ahatem.qtranslate.core.settings.data.DictionaryAutoSource
@@ -11,6 +9,7 @@ import com.github.ahatem.qtranslate.core.settings.data.ExtraOutputType
 import com.github.ahatem.qtranslate.core.settings.mvi.SettingsState
 import com.github.ahatem.qtranslate.core.settings.mvi.SettingsStore
 import com.github.ahatem.qtranslate.ui.swing.shared.util.ServiceOptionChoice
+import com.github.ahatem.qtranslate.ui.swing.shared.util.TranslationCapabilities
 import com.github.ahatem.qtranslate.ui.swing.shared.util.choices
 import com.github.ahatem.qtranslate.ui.swing.shared.widgets.DisplayValueRenderer
 import java.awt.*
@@ -33,13 +32,21 @@ import javax.swing.*
  */
 class TranslationPanel(
     private val store: SettingsStore,
-    private val localizationManager: LocalizationManager
+    private val localizationManager: LocalizationManager,
+    /**
+     * Which optional recipients are usable right now. Evaluated at render time so the page follows
+     * plugin changes made in the Plugin Manager, instead of freezing what was installed when the
+     * dialog opened.
+     */
+    private val translationCapabilities: () -> TranslationCapabilities = { TranslationCapabilities.UNKNOWN },
+    /** Opens Services & Presets, where a missing summarizer or rewriter is set up. */
+    private val onOpenServices: () -> Unit = {},
 ) : SettingsPanel() {
 
     private lateinit var dictAutoLookupCheck: JCheckBox
     private lateinit var dictAutoUseTranslated: JRadioButton
     private lateinit var dictAutoUseSource: JRadioButton
-    private lateinit var dictAutoPopupCheck: JCheckBox
+    private lateinit var dictionaryPanelCheck: JCheckBox
 
     /**
      * The standard vocabularies, not the active service's.
@@ -131,12 +138,31 @@ class TranslationPanel(
         addSeparator(localizationManager.getString("settings_translation.extra_output_group"))
 
         typeCombo = JComboBox<ExtraOutputTypeInfo>(types.toTypedArray()).apply {
-            renderer = DisplayValueRenderer<ExtraOutputTypeInfo>(text = { it?.displayName.orEmpty() })
+            renderer = DisplayValueRenderer<ExtraOutputTypeInfo>(
+                text = { info ->
+                    if (info != null && typeUnavailable(info.type)) unavailableLabel(info.type)
+                    else info?.displayName.orEmpty()
+                },
+                // A capability the application cannot perform is not a live choice. It stays
+                // visible and explains itself, mirroring how the layout picker treats an
+                // unavailable Comparison, rather than being selected and failing later.
+                isDisabled = { info -> info != null && typeUnavailable(info.type) },
+                tooltip = { info -> if (info != null && typeUnavailable(info.type)) unavailableHint() else null },
+            )
             addActionListener {
-                if (!isUpdatingFromState) {
-                    val type = (selectedItem as? ExtraOutputTypeInfo)?.type ?: return@addActionListener
-                    applyDraft(store) { it.copy(extraOutputType = type) }
+                if (isUpdatingFromState) return@addActionListener
+                val type = (selectedItem as? ExtraOutputTypeInfo)?.type ?: return@addActionListener
+                if (typeUnavailable(type)) {
+                    // Clicking a disabled choice is not wasted: it reads as "take me to fix this".
+                    withoutTrigger {
+                        selectedItem = types.find {
+                            it.type == store.state.value.workingConfiguration.extraOutputType
+                        }
+                    }
+                    onOpenServices()
+                    return@addActionListener
                 }
+                applyDraft(store) { it.copy(extraOutputType = type) }
             }
         }
         addRow(localizationManager.getString("settings_translation.extra_output_type"), typeCombo)
@@ -204,20 +230,20 @@ class TranslationPanel(
         }
         gb.nextRow().add(JLabel(localizationManager.getString("settings_translation.extra_output_source")))
         gb.weightX(1.0).fill(GridBagConstraints.HORIZONTAL).anchor(GridBagConstraints.LINE_START).add(radioPanel)
+        // The summary and rewrite vocabularies are the application's own names for options; a
+        // service applies the ones it declares, which is why the extra-output pane can offer more.
+        addHint(localizationManager.getString("settings_translation.standard_options_hint"))
 
         // ── Dictionary lookup ────────────────────────────────────────────────
-        // Moved here from Languages. It decides what happens after a translation, which is
-        // behaviour; its localization keys were already `settings_translation.*`, so it had
-        // drifted away from where it was written to belong.
+        // It decides what happens after a translation, which is behaviour, so it belongs here
+        // and not on the Languages page.
         //
-        // The on/off switch and the source choice used to be one three-way dropdown (Off /
-        // Translated / Source), which hid "off" as a value alongside two real choices rather than
-        // as its own state. A checkbox plus a radio group that only matters while it's checked says
-        // the same thing more directly. This still writes the same three-value
-        // Configuration.dictionaryAutoSource field -- no new field, no migration -- the checkbox
-        // reads/writes `!= OFF`, and turning it back on restores whichever radio was last shown
-        // rather than resetting to a fixed choice, the same as reselecting a non-Off dropdown entry
-        // used to.
+        // The on/off switch and the source choice are a checkbox plus a radio group that only
+        // matters while it's checked, rather than one three-way dropdown that would hide "off" as
+        // a value alongside two real choices. They write the three-value
+        // Configuration.dictionaryAutoSource field: the checkbox reads/writes `!= OFF`, and
+        // turning it back on restores whichever radio was last shown rather than resetting to a
+        // fixed choice.
         addSeparator(localizationManager.getString("settings_languages.dict_auto_lookup_group"))
         addHint(localizationManager.getString("settings_languages.dict_auto_lookup_hint"))
 
@@ -261,20 +287,20 @@ class TranslationPanel(
         }
         addRow(localizationManager.getString("settings_translation.dict_auto_lookup_source_label"), dictAutoSourceRow)
 
-        // Visually subordinate to the checkbox above it -- it only matters when auto-lookup is on,
-        // and indenting says so without another line of copy.
-        dictAutoPopupCheck = JCheckBox(localizationManager.getString("settings_languages.dict_auto_popup_enabled")).apply {
-            addActionListener {
-                if (!isUpdatingFromState) {
-                    val enabled = isSelected
-                    applyDraft(store) { it.copy(isDictionaryAutoPopupEnabled = enabled) }
-                }
-            }
-        }
-        gb.nextRow().spanLine().weightX(1.0).fill(GridBagConstraints.HORIZONTAL)
-            .insets(0, UIScale.scale(20), 0, 0).add(dictAutoPopupCheck)
-        registerSearchEntry(localizationManager.getString("settings_languages.dict_auto_popup_enabled"), dictAutoPopupCheck)
+        // Moved here from the Window page: the dictionary panel is dictionary behaviour rather than
+        // window chrome, and it belongs with the automatic-lookup controls that decide when a
+        // definition appears at all. Applying it opens or closes the dock without a restart.
+        dictionaryPanelCheck = addCheckbox(
+            text = localizationManager.getString("settings_window.show_dictionary_panel"),
+            selected = false,
+            onChange = { enabled -> applyDraft(store) { it.copy(showDictionaryPanel = enabled) } }
+        )
 
+        // There is deliberately no "Show floating popup for single words" control here. The popup
+        // does not open automatically (as the 1.4.0 release notes state) and opens on request with
+        // its own hotkey, so a control promising otherwise would mislead.
+        // Configuration.isDictionaryAutoPopupEnabled stays in the file so old configurations keep
+        // loading unchanged.
         finishLayout()
     }
 
@@ -296,8 +322,18 @@ class TranslationPanel(
                 ExtraOutputSource.Input  -> useInput.isSelected      = true
             }
             val extraEnabled = c.extraOutputType != ExtraOutputType.None
+            val backward = c.extraOutputType == ExtraOutputType.BackwardTranslate
             useTranslated.isEnabled = extraEnabled
-            useInput.isEnabled      = extraEnabled
+            // Backward translation always produces the source language and reads the target text,
+            // so its own source choice never reaches the runtime. Offering it configured something
+            // that could not happen; it is disabled and says why.
+            useInput.isEnabled = extraEnabled && !backward
+            useInput.toolTipText = if (backward) {
+                localizationManager.getString("settings_translation.backward_input_unavailable")
+            } else {
+                null
+            }
+            if (backward) useTranslated.isSelected = true
 
             summaryLengthCombo.selectedItem = summaryLengths.find { it.id == c.summaryLength }
             rewriteStyleCombo.selectedItem  = rewriteStyles.find { it.id == c.rewriteStyle }
@@ -316,10 +352,33 @@ class TranslationPanel(
             }
             dictAutoUseTranslated.isEnabled = autoLookupEnabled
             dictAutoUseSource.isEnabled     = autoLookupEnabled
-            dictAutoPopupCheck.isSelected   = c.isDictionaryAutoPopupEnabled
-            dictAutoPopupCheck.isEnabled    = autoLookupEnabled
+            dictionaryPanelCheck.isSelected = c.showDictionaryPanel
         }
     }
+
+    // -------------------------------------------------------------------------
+    // Capability checks
+    // -------------------------------------------------------------------------
+
+    /** Whether the application can currently run this extra output at all. */
+    private fun typeUnavailable(type: ExtraOutputType): Boolean = when (type) {
+        ExtraOutputType.Summarize -> !translationCapabilities().summarizerAvailable
+        ExtraOutputType.Rewrite -> !translationCapabilities().rewriterAvailable
+        else -> false
+    }
+
+    /** The unavailable entry's own text: an action, not just a dimmed label. */
+    private fun unavailableLabel(type: ExtraOutputType): String =
+        localizationManager.getString(
+            if (type == ExtraOutputType.Summarize) {
+                "settings_translation.type_summarize_unavailable"
+            } else {
+                "settings_translation.type_rewrite_unavailable"
+            }
+        )
+
+    private fun unavailableHint(): String =
+        localizationManager.getString("settings_translation.type_unavailable_hint")
 
     // -------------------------------------------------------------------------
     // Data classes
@@ -328,21 +387,9 @@ class TranslationPanel(
     private data class ExtraOutputTypeInfo(val type: ExtraOutputType, val displayName: String)
 
     private data class AutoCopyTranslationInfo(val mode: AutoCopyTranslation, val displayName: String)
+
+    // Read access for tests, following the same convention as the OCR page's accessors.
+    internal fun typeComboForTest(): JComboBox<*> = typeCombo
+    internal fun useInputForTest(): JRadioButton = useInput
+    internal fun useTranslatedForTest(): JRadioButton = useTranslated
 }
-
-// ---------------------------------------------------------------------------
-// LanguageCode.all() — shared extension used by LanguagesPanel and others
-// ---------------------------------------------------------------------------
-
-fun LanguageCode.Companion.all(): List<String> = listOf(
-    ENGLISH, CHINESE_SIMPLIFIED, CHINESE_TRADITIONAL, HINDI, SPANISH, FRENCH,
-    ARABIC, BENGALI, RUSSIAN, PORTUGUESE_BRAZIL, PORTUGUESE_PORTUGAL, INDONESIAN, URDU, GERMAN, JAPANESE,
-    SWAHILI, MARATHI, TELUGU, TURKISH, TAMIL, VIETNAMESE, KOREAN, ITALIAN,
-    THAI, GUJARATI, JAVANESE, FARSI, HAUSA, BURMESE, POLISH, UKRAINIAN,
-    YORUBA, DUTCH, GREEK, HEBREW, HUNGARIAN, CZECH, SWEDISH, ROMANIAN,
-    DANISH, FINNISH, BULGARIAN, NORWEGIAN, SLOVAK, SLOVENIAN, CATALAN,
-    SERBIAN, CROATIAN, MALAY, NEPALI, SINHALA, KHMER, LAO, AMHARIC,
-    SOMALI, ZULU, AFRIKAANS, ALBANIAN, ARMENIAN, AZERBAIJANI, BASQUE,
-    BELARUSIAN, BOSNIAN, ESTONIAN, GEORGIAN, ICELANDIC, IRISH, LATVIAN,
-    LITHUANIAN, MACEDONIAN, MALTESE, MONGOLIAN, WELSH
-).map { it.tag }

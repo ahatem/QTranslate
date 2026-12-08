@@ -1,6 +1,7 @@
 package com.github.ahatem.qtranslate.ui.swing.main.history
 
 import com.github.ahatem.qtranslate.core.ocr.OcrWorkflowCommand
+import com.github.ahatem.qtranslate.ui.swing.ocr.OcrWorkspaceStart
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.awt.event.ActionEvent
@@ -40,12 +41,27 @@ class OcrSplitButtonTest {
     }
 
     @Test
+    fun `the split button is exactly as tall as an icon button`() {
+        SwingUtilities.invokeAndWait {
+            val iconButton = com.formdev.flatlaf.extras.components.FlatButton().apply {
+                icon = com.github.ahatem.qtranslate.ui.swing.shared.icon.IconSet.load(
+                    com.github.ahatem.qtranslate.ui.swing.shared.icon.Icons.OCR, 16, 16
+                )
+            }
+            val control = OcrSplitButton({}, {})
+            assertEquals(iconButton.preferredSize.height, control.preferredSize.height)
+        }
+    }
+
+    @Test
     fun `primary and overrides dispatch canonical commands without changing the default`() {
         SwingUtilities.invokeAndWait {
             val commands = mutableListOf<OcrWorkflowCommand>()
+            val starts = mutableListOf<OcrWorkspaceStart>()
             var settingsOpened = 0
-            val control = OcrSplitButton(commands::add) { settingsOpened++ }
-            val labels = OcrSplitLabels("Default: Copy text", "Choose action", "Actions", "Translate", "Capture and translate", "Text", "Image", "Workspace", "Settings")
+            val control = OcrSplitButton(commands::add, { settingsOpened++ }, starts::add)
+            val labels = OcrSplitLabels("Default: Copy text", "Choose action", "Translate", "Capture and translate", "Text", "Image",
+                "Workspace", "Open workspace", "Open image", "Paste image", "Settings")
             control.render(labels, true)
             val key = control.primary.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0))
             assertNotNull(key)
@@ -53,11 +69,18 @@ class OcrSplitButtonTest {
             control.arrow.doClick() // Merely opening a menu must not start capture.
             assertEquals(listOf(OcrWorkflowCommand.DEFAULT), commands)
             val menu = control.menu()
-            (0..4).forEach { (menu.getComponent(it) as JMenuItem).doClick() }
-            assertEquals(listOf(OcrWorkflowCommand.DEFAULT, OcrWorkflowCommand.SHOW_ACTIONS,
+            val items = menu.components.filterIsInstance<JMenuItem>()
+            assertEquals(listOf("Translate", "Text", "Image", "Workspace", "Open workspace", "Open image", "Paste image", "Settings"),
+                items.map { it.text }, "the action toolbar is the default's, not a menu entry")
+            items.take(4).forEach { it.doClick() }
+            assertEquals(listOf(OcrWorkflowCommand.DEFAULT,
                 OcrWorkflowCommand.TRANSLATE, OcrWorkflowCommand.COPY_TEXT, OcrWorkflowCommand.COPY_IMAGE,
                 OcrWorkflowCommand.OPEN_WORKSPACE), commands)
-            (menu.getComponent(6) as JMenuItem).doClick()
+            items.subList(4, 7).forEach { it.doClick() }
+            assertEquals(listOf(OcrWorkspaceStart.EMPTY, OcrWorkspaceStart.OPEN_IMAGE, OcrWorkspaceStart.PASTE_IMAGE), starts,
+                "opening the workspace starts no capture")
+            assertEquals(5, commands.size)
+            items.last().doClick()
             assertEquals(1, settingsOpened)
             assertEquals("Default: Copy text", control.primary.toolTipText)
             control.render(labels.copy(defaultTooltip = "Default: Workspace"), true)
@@ -66,7 +89,7 @@ class OcrSplitButtonTest {
             assertEquals("Default: Workspace", control.primary.toolTipText)
             control.render(labels, false)
             control.primary.doClick()
-            assertEquals(7, commands.size)
+            assertEquals(6, commands.size)
         }
     }
 }

@@ -4,6 +4,7 @@ import com.github.ahatem.qtranslate.api.language.LanguageCode
 import com.github.ahatem.qtranslate.api.ocr.ImageData
 import com.github.ahatem.qtranslate.api.ocr.OCRTextRegion
 import com.github.ahatem.qtranslate.api.plugin.NotificationType
+import com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceError
 import com.github.ahatem.qtranslate.core.shared.StatusCode
 import com.github.ahatem.qtranslate.core.shared.arch.UiEvent
 import java.io.File
@@ -19,14 +20,6 @@ sealed interface MainEvent : UiEvent {
      * selected text. Emitted after [MainIntent.ReplaceWithTranslation] completes.
      */
     data class PasteTranslation(val translatedText: String) : MainEvent
-
-    data class ShowUpdateDialog(
-        val newVersion: String,
-        val currentVersion: String,
-        val releaseNotes: String,
-        val downloadUrl: String?,
-        val releaseUrl: String? = null
-    ) : MainEvent
 
     data class UpdateStatusBar(
         val code: StatusCode,
@@ -48,16 +41,21 @@ sealed interface MainEvent : UiEvent {
      * @param initialText When non-null, an OCR result is already available and the workspace can
      *   adopt it instead of immediately running recognition again.
      * @param initialLanguage The language that OCR result belongs to, when known.
-     * @param autoTranslate Translate the initial text after the workspace adopts it.
+     *
+     * The workspace translates whatever text it has by itself, so there is no translate flag.
      */
     data class OpenOcrWorkspace(
         val image: ImageData,
-        val autoTranslate: Boolean,
         val initialText: String? = null,
         val initialRegions: List<OCRTextRegion> = emptyList(),
         val initialLanguage: LanguageCode? = null,
         /** OCR capture identity that opened the workspace, when it came from one. */
         val ocrToken: Long? = null,
+        /**
+         * Why an immediate workflow could not use this image. The workspace shows it beside the
+         * image with ways to fix it, instead of the capture being thrown away.
+         */
+        val initialError: OcrWorkspaceError? = null,
     ) : MainEvent
 
     /** Presents the main window through the canonical show/focus path. */

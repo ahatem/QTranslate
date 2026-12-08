@@ -21,17 +21,30 @@ internal class WindowsClipboardChangeMonitor internal constructor(
 ) : ClipboardChangeMonitor {
 
     /**
-     * Null when the sequence cannot be observed. The native API returns zero on failure,
-     * which is reported as unavailable rather than as a token: a zero token would compare
-     * unequal to almost anything and fabricate changes.
+     * The current sequence, or null when the native call itself fails.
+     *
+     * Zero is a valid starting token. A new logon session reports zero until the first
+     * clipboard write, so refusing it left every hotkey capture dead after a reboot until the
+     * user copied something by hand (#445). The native API also returns zero when the
+     * process lacks clipboard access, but that failure is persistent, so a zero token can
+     * only ever be followed by more zeros, which [hasChangedSince] reads as "unchanged". The
+     * capture then ends unconfirmed instead of accepting stale text.
      */
-    override fun mark(): Long? {
-        val sequence = runCatching { user32.GetClipboardSequenceNumber().toLong() }.getOrNull()
-            ?: return null
-        return sequence.takeIf { it != 0L }
+    override fun mark(): Long? = read()
+
+    /**
+     * A zero reading is never a change. Against a non-zero token it is the failure value,
+     * and treating it as a new generation would fabricate a copy that never happened. A
+     * DWORD wrap that lands exactly on zero is read as unchanged for that one generation,
+     * which can only cost a capture, never invent one.
+     */
+    override fun hasChangedSince(token: Long): Boolean {
+        val current = read() ?: return false
+        return current != 0L && current != token
     }
 
-    override fun hasChangedSince(token: Long): Boolean = mark()?.let { it != token } ?: false
+    private fun read(): Long? =
+        runCatching { user32.GetClipboardSequenceNumber().toLong() }.getOrNull()
 
     internal interface User32 : StdCallLibrary {
         fun GetClipboardSequenceNumber(): Int

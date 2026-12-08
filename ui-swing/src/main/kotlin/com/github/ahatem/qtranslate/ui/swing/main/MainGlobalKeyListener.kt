@@ -92,7 +92,7 @@ class MainGlobalKeyListener(
 
     private var backend: GlobalInputBackend? = null
     private val detector = DoubleCtrlDetector()
-    private val gestureTracker = SelectionGestureTracker()
+    private val gestureTracker = SelectionGestureTracker(multiClickIntervalMs = platformMultiClickIntervalMs())
     internal var copyInjector: CopyInjector = RobotCopyInjector(logger, isMac = isMac)
     private val neutralizer = TriggerNeutralizer(
         anyDown = { usages ->
@@ -204,14 +204,6 @@ class MainGlobalKeyListener(
                 initialized.set(false)   // allow retry if initialization itself failed
                 logger.error("Hotkey initialization failed", e)
             }
-        }
-    }
-
-    fun updateBindings(newBindings: List<HotkeyBinding>) {
-        reconcileLock.withLock {
-            runtimeState = runtimeState.copy(bindings = newBindings)
-            if (!initialized.get()) return
-            reconcile()
         }
     }
 
@@ -611,18 +603,19 @@ class MainGlobalKeyListener(
             onPointerPressed(event.location)
             if (event.button == MouseButtonId.LEFT) {
                 if (shouldTrackSelectionAt(event.location)) {
-                    gestureTracker.onPressed(event.location)
+                    gestureTracker.onPressed(event.location, mouseEventTimeMs(event))
                 } else {
                     // A disallowed press must not leave an older gesture armed. The release
                     // event may arrive outside the QTranslate window after a resize or drag.
-                    gestureTracker.onReleased()
+                    gestureTracker.reset()
                 }
             }
             return
         }
-        val wasDrag = gestureTracker.onReleased()
         if (event.button != MouseButtonId.LEFT) return
-        if (!wasDrag || !runtimeState.selectionCaptureEnabled) return
+        // A drag or a double/triple click (word or line selection) both select text.
+        val selected = gestureTracker.onReleased()
+        if (!selected || !runtimeState.selectionCaptureEnabled) return
 
         val pointer = event.location
         scope.launch {
@@ -635,6 +628,10 @@ class MainGlobalKeyListener(
             }
         }
     }
+
+    /** Monotonic, matching native timestamps: a wall clock could step backwards between clicks. */
+    private fun mouseEventTimeMs(event: GlobalInputEvent.MouseButton): Long =
+        event.timestampMs.takeIf { it != Long.MIN_VALUE } ?: (System.nanoTime() / 1_000_000)
 
     /**
      * Selection-dependent capture flow shared by GLOBAL hotkeys and LOCAL Swing shortcuts:
@@ -894,6 +891,14 @@ class MainGlobalKeyListener(
          * about which modifiers the user is still holding. That is the neutralizer's job.
          */
         const val SELECTION_SETTLE_DELAY_MS = 80L
+
+        /** The OS double-click time (Windows reports GetDoubleClickTime here), or the tracker default. */
+        private fun platformMultiClickIntervalMs(): Long =
+            runCatching { java.awt.Toolkit.getDefaultToolkit().getDesktopProperty("awt.multiClickInterval") as? Int }
+                .getOrNull()
+                ?.takeIf { it > 0 }
+                ?.toLong()
+                ?: SelectionGestureTracker.DEFAULT_MULTI_CLICK_INTERVAL_MS
     }
 }
 

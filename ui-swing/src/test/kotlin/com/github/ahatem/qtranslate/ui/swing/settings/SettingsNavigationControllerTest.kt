@@ -1,6 +1,7 @@
 package com.github.ahatem.qtranslate.ui.swing.settings
 
 import com.github.ahatem.qtranslate.ui.swing.settings.panels.SettingsPanel
+import com.github.ahatem.qtranslate.ui.swing.testing.onEdt
 import java.awt.BorderLayout
 import java.awt.ComponentOrientation
 import java.awt.Rectangle
@@ -8,8 +9,8 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTree
-import javax.swing.SwingUtilities
 import javax.swing.tree.DefaultMutableTreeNode
+import javax.swing.tree.DefaultTreeCellRenderer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertSame
@@ -17,16 +18,11 @@ import kotlin.test.assertTrue
 
 /**
  * Page navigation and hit activation: lazy one-shot panel construction shared by navigation and
- * search, group selection, external page selection, and the flash that marks an activated hit.
+ * search, group selection, external page selection, the flash that marks an activated hit, the
+ * count drawn beside a page name in the sidebar, and the page Settings opens on and comes back to
+ * after a search.
  */
 class SettingsNavigationControllerTest {
-
-    private fun <T> onEdt(block: () -> T): T {
-        if (SwingUtilities.isEventDispatchThread()) return block()
-        var result: T? = null
-        SwingUtilities.invokeAndWait { result = block() }
-        return result!!
-    }
 
     private class Fixture(
         val built: MutableList<String>,
@@ -36,6 +32,7 @@ class SettingsNavigationControllerTest {
         val contentArea: JPanel = JPanel(BorderLayout()),
         orientation: () -> ComponentOrientation,
         panelFactory: (String) -> JPanel,
+        rowSuffix: (String) -> String = { "" },
     ) {
         val controller: SettingsNavigationController = SettingsNavigationController(
             navigation = SettingsNavigation { "sidebar.$it" },
@@ -44,6 +41,7 @@ class SettingsNavigationControllerTest {
             orientation = orientation,
             onPageShown = { shown += it },
             renderPanel = { rendered += it },
+            rowSuffix = rowSuffix,
         )
     }
 
@@ -57,7 +55,15 @@ class SettingsNavigationControllerTest {
             built += name
             JPanel().apply { this.name = name }.also { created += it }
         },
-    ): Fixture = onEdt { Fixture(built, created, shown, rendered, orientation = orientation, panelFactory = panelFactory) }
+        rowSuffix: (String) -> String = { "" },
+    ): Fixture = onEdt {
+        Fixture(
+            built, created, shown, rendered,
+            orientation = orientation,
+            panelFactory = panelFactory,
+            rowSuffix = rowSuffix,
+        )
+    }
 
     private fun rowOfLabel(tree: JTree, label: String): Int =
         (0 until tree.rowCount).first { row ->
@@ -82,28 +88,8 @@ class SettingsNavigationControllerTest {
         assertEquals("sidebar.network", scrolls.single().viewport.view.name, "the latest page is the one shown")
 
         assertEquals(listOf("sidebar.general", "sidebar.general", "sidebar.network"), fixture.shown)
-        // Like the dialog it replaces, each show renders the panel it put on screen.
         assertEquals(3, fixture.rendered.size)
         assertSame(fixture.created[1], fixture.controller.currentPanel)
-    }
-
-    @Test
-    fun `the current panel is re-rendered on request`() {
-        val fixture = newFixture()
-        onEdt { fixture.controller.showPanel("sidebar.general") }
-        assertEquals(1, fixture.rendered.size)
-
-        onEdt { fixture.controller.renderCurrentPanel() }
-
-        assertEquals(2, fixture.rendered.size)
-        assertSame(fixture.rendered[0], fixture.rendered[1], "the same panel instance is rendered again")
-    }
-
-    @Test
-    fun `rendering before any page is shown does nothing`() {
-        val fixture = newFixture()
-        onEdt { fixture.controller.renderCurrentPanel() }
-        assertTrue(fixture.rendered.isEmpty())
     }
 
     @Test
@@ -120,23 +106,122 @@ class SettingsNavigationControllerTest {
     }
 
     @Test
-    fun `selectPage selects the page row and shows it`() {
+    fun `selectPage shows a page and ignores labels that are not pages`() {
+        val cases = listOf(
+            // label to pages built
+            "sidebar.network" to listOf("sidebar.network"),
+            "sidebar.missing" to emptyList(),
+        )
+        for ((label, expectedBuilt) in cases) {
+            val fixture = newFixture()
+
+            onEdt { fixture.controller.selectPage(label) }
+
+            assertEquals(expectedBuilt, fixture.built, "pages built for $label")
+            assertEquals(expectedBuilt.firstOrNull(), selectedLabel(fixture.controller.tree), "selection for $label")
+        }
+    }
+
+    // ── The row suffix ────────────────────────────────────────────────────────
+
+    @Test
+    fun `a row suffix is drawn beside the page name while the row keeps the plain label`() {
+        val fixture = newFixture(rowSuffix = { name -> if (name == "sidebar.hotkeys") " (12)" else "" })
+
+        assertEquals(
+            "sidebar.hotkeys (12)",
+            renderedRowText(fixture.controller, "sidebar.hotkeys"),
+            "the count sits beside the page name, where the row shows it",
+        )
+        assertEquals(
+            "sidebar.general",
+            renderedRowText(fixture.controller, "sidebar.general"),
+            "a row without a count is drawn as before",
+        )
+        assertEquals(
+            "sidebar.hotkeys",
+            onEdt {
+                val tree = fixture.controller.tree
+                val node = tree.getPathForRow(rowOfLabel(tree, "sidebar.hotkeys")).lastPathComponent
+                (node as DefaultMutableTreeNode).userObject
+            },
+            "the tree's own value stays the plain page label, so matching is unaffected",
+        )
+
+        // The suffix is display only: everything that matches on the name still does.
+        onEdt { fixture.controller.selectPage("sidebar.hotkeys") }
+        assertEquals(listOf("sidebar.hotkeys"), fixture.built, "navigation still matches the plain label")
+    }
+
+    // ── The page to open when Settings starts ─────────────────────────────────
+
+    @Test
+    fun `selectStartPage opens the remembered page and falls back to the first page`() {
+        val cases = listOf(
+            "the remembered page" to ("sidebar.network" to "sidebar.network"),
+            "nothing remembered" to (null to "sidebar.general"),
+            "a page renamed away by a language change" to ("sidebar.renamed-away" to "sidebar.general"),
+        )
+        for ((case, input) in cases) {
+            val (remembered, expected) = input
+            val fixture = newFixture()
+
+            onEdt { fixture.controller.selectStartPage(remembered) }
+
+            assertEquals(listOf(expected), fixture.built, "page built for $case")
+            assertEquals(expected, selectedLabel(fixture.controller.tree), "selection for $case")
+        }
+    }
+
+    // ── Coming back from a search ─────────────────────────────────────────────
+
+    @Test
+    fun `restoring after a search returns to the page that was showing`() {
         val fixture = newFixture()
+        onEdt { fixture.controller.showPanel("sidebar.network") }
+        onEdt { fixture.controller.rememberPageBeforeSearch() }
 
-        onEdt { fixture.controller.selectPage("sidebar.network") }
+        // The reader opens another page from a result, then clears the query.
+        onEdt { fixture.controller.openHit(SearchHit.Page("sidebar.general")) }
+        assertEquals("sidebar.general", selectedLabel(fixture.controller.tree))
 
-        assertEquals(listOf("sidebar.network"), fixture.built)
-        assertEquals("sidebar.network", selectedLabel(fixture.controller.tree))
+        onEdt { fixture.controller.restorePageAfterSearch() }
+
+        assertEquals(
+            "sidebar.network",
+            selectedLabel(fixture.controller.tree),
+            "the sidebar returns to the page the reader was on when the search interrupted them",
+        )
+        assertEquals("sidebar.network", onEdt { fixture.controller.currentPanel?.name })
     }
 
     @Test
-    fun `selectPage ignores labels that are not pages`() {
+    fun `restoring without a remembered page leaves the page alone`() {
         val fixture = newFixture()
+        onEdt { fixture.controller.showPanel("sidebar.network") }
+        val showing = fixture.controller.currentPanel
+        val shownBefore = fixture.shown.size
 
-        onEdt { fixture.controller.selectPage("sidebar.missing") }
+        onEdt { fixture.controller.restorePageAfterSearch() }
 
-        assertTrue(fixture.built.isEmpty())
-        assertTrue(onEdt { fixture.controller.tree.isSelectionEmpty })
+        assertSame(showing, fixture.controller.currentPanel, "nothing was remembered, so nothing is restored")
+        assertEquals(shownBefore, fixture.shown.size, "and nothing is shown again")
+    }
+
+    @Test
+    fun `restoring when the page never changed does not reopen it`() {
+        val fixture = newFixture()
+        onEdt { fixture.controller.showPanel("sidebar.network") }
+        onEdt { fixture.controller.rememberPageBeforeSearch() }
+        val shownBefore = fixture.shown.size
+
+        onEdt { fixture.controller.restorePageAfterSearch() }
+
+        // Re-selecting the page already showing would move the sidebar's selection onto it and
+        // reset its scroll position, which is the work of losing the reader's place for nothing.
+        assertTrue(onEdt { fixture.controller.tree.isSelectionEmpty }, "no navigation was issued")
+        assertEquals(shownBefore, fixture.shown.size, "the page is not shown a second time")
+        assertEquals("sidebar.network", onEdt { fixture.controller.currentPanel?.name })
     }
 
     @Test
@@ -155,7 +240,7 @@ class SettingsNavigationControllerTest {
     @Test
     fun `a search hit shows its page and flashes its anchor`() {
         val anchor = JLabel("proxy row")
-        val hit = SearchHit(
+        val hit = SearchHit.Setting(
             "sidebar.network",
             SettingsPanel.SettingEntry("Proxy address:", "Proxy", "", anchor),
         )
@@ -180,14 +265,6 @@ class SettingsNavigationControllerTest {
         assertEquals("sidebar.network", selectedLabel(fixture.controller.tree))
         assertTrue(onEdt { fixture.controller.markerOverlay.isVisible }, "the marker is up")
         assertEquals(1f, onEdt { fixture.controller.markerOverlay.strength }, "the marker starts at full strength")
-    }
-
-    @Test
-    fun `flash strength holds full, then fades to zero`() {
-        assertEquals(1f, SettingsNavigationController.flashStrength(0f))
-        assertEquals(1f, SettingsNavigationController.flashStrength(1320f), "held for the first part")
-        assertEquals(0.5f, SettingsNavigationController.flashStrength(1760f), 0.001f, "mid fade")
-        assertEquals(0f, SettingsNavigationController.flashStrength(2200f), "gone at the end")
     }
 
     @Test
@@ -225,5 +302,18 @@ class SettingsNavigationControllerTest {
 
     private fun selectedLabel(tree: JTree): String? = onEdt {
         (tree.selectionPath?.lastPathComponent as? DefaultMutableTreeNode)?.userObject as? String
+    }
+
+    /** The text the sidebar's renderer draws for the row holding [label]. */
+    private fun renderedRowText(controller: SettingsNavigationController, label: String): String = onEdt {
+        val tree = controller.tree
+        val row = rowOfLabel(tree, label)
+        val renderer = tree.cellRenderer as DefaultTreeCellRenderer
+        renderer.getTreeCellRendererComponent(
+            tree,
+            tree.getPathForRow(row).lastPathComponent,
+            false, false, true, row, false,
+        )
+        renderer.text
     }
 }
