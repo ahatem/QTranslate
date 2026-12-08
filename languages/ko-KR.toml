@@ -293,6 +293,7 @@ loading_fonts = "<글꼴 불러오는 중...>"
 font_preview_text = "다람쥐 헌 쳇바퀴에 탑승됐다 ? 커다란 갈색 여우가 게으른 개 위로 뛰어넘었다"
 automatic_fallback = "자동 (권장)"
 language_files_immediate = "번역 파일의 생성, 편집, 가져오기, 삭제는 즉시 적용됩니다. [적용]과 [취소]의 영향을 받지 않습니다."
+language_restart = "모든 창을 새 언어로 표시하려면 QTranslate를 다시 시작하세요."
 ui_font_size_note = "인터페이스 글꼴은 글꼴 모음을 설정합니다. 글자 크기는 위의 [인터페이스 배율]을 따르며, 저장된 글꼴 크기는 이 구성에 계속 적용됩니다."
 
 [settings_services]

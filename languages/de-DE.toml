@@ -295,6 +295,7 @@ icon_set = "Symbole:"
 icon_set_hint = "Welcher Symbolsatz zum Zeichnen verwendet wird. Ein Satz, der ein bestimmtes Symbol nicht enthält, greift auf Lucide zurück, sodass auch ein unvollständiger Satz funktioniert. Starten Sie QTranslate neu, um die bereits angezeigten Symbole zu ändern."
 automatic_fallback = "Automatisch (empfohlen)"
 language_files_immediate = "Das Erstellen, Bearbeiten, Importieren und Löschen von Übersetzungsdateien wirkt sofort; Übernehmen und Abbrechen haben darauf keinen Einfluss."
+language_restart = "Starten Sie QTranslate neu, damit alle Fenster in der neuen Sprache angezeigt werden."
 ui_font_size_note = "Die Oberflächenschrift legt die Schriftfamilie fest. Die Textgröße folgt der Oberflächenskalierung oben; die gespeicherte Schriftgröße gilt weiterhin für diese Konfiguration."
 
 [settings_services]

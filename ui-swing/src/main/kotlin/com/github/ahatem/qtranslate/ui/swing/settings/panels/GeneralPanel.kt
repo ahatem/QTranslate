@@ -14,6 +14,7 @@ import com.github.ahatem.qtranslate.core.settings.data.SelectionReadSource
 import com.github.ahatem.qtranslate.core.settings.mvi.SettingsState
 import com.github.ahatem.qtranslate.core.settings.mvi.SettingsStore
 import com.github.ahatem.qtranslate.core.settings.system.WindowsStartupRegistration
+import com.github.ahatem.qtranslate.ui.swing.shared.fonts.FontRuns
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.Icons
 import com.github.ahatem.qtranslate.ui.swing.shared.util.WrapLayout
 import com.github.ahatem.qtranslate.ui.swing.shared.widgets.DisplayValueRenderer
@@ -26,6 +27,7 @@ import java.awt.Component
 import java.awt.Cursor
 import java.awt.Desktop
 import java.awt.FlowLayout
+import java.awt.Font
 import java.awt.Graphics
 import java.awt.GridBagConstraints
 import java.awt.RenderingHints
@@ -112,6 +114,7 @@ class GeneralPanel(
 
     // ── Interface language ───────────────────────────────────────────────────
     private lateinit var languageCombo: JComboBox<LanguageInfo>
+    private lateinit var restartHint: JLabel
     private lateinit var translatorCredit: JPanel
 
     /** Held so it can be disabled for English, which has no file to edit. */
@@ -371,6 +374,11 @@ class GeneralPanel(
         // like a way back was the misleading part.
         addHint(localizationManager.getString("settings_appearance.language_files_immediate"))
 
+        // Applying a language reloads the strings, but windows built at startup keep the text they
+        // were given, so only part of the interface changed and nothing said why.
+        restartHint = addHint(localizationManager.getString("settings_appearance.language_restart"))
+        restartHint.parent.isVisible = false
+
         // One line under the picker, and only when there is something to say.
         //
         // There were three, all in small dimmed text. The hint apologised permanently for a bug
@@ -436,7 +444,12 @@ class GeneralPanel(
             .filter { it != "en" }
             .map { code ->
                 val meta    = localizationManager.readLanguageMeta(LanguageCode(code))
-                val display = if (meta != null) "${meta.name} (${meta.nativeName})" else code
+                val display = when {
+                    meta == null -> code
+                    // "English (UK) (English (UK))" said the same name twice.
+                    meta.nativeName.isBlank() || meta.nativeName == meta.name -> meta.name
+                    else -> "${meta.name} (${meta.nativeName})"
+                }
                 LanguageInfo(
                     code = code,
                     displayName = display,
@@ -460,7 +473,7 @@ class GeneralPanel(
             index: Int, isSelected: Boolean, cellHasFocus: Boolean
         ): Component {
             super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus)
-            text = (value as? LanguageInfo)?.displayName ?: ""
+            text = languageLabel((value as? LanguageInfo)?.displayName ?: "", font)
             return this
         }
     }
@@ -785,6 +798,14 @@ class GeneralPanel(
     override fun render(state: SettingsState) {
         val c = state.workingConfiguration
 
+        val launched = localizationManager.launchLanguage
+        val restartNeeded = launched != null &&
+            !selectedLanguageCode(c.interfaceLanguage).equals(launched.tag, ignoreCase = true)
+        if (restartHint.parent.isVisible != restartNeeded) {
+            restartHint.parent.isVisible = restartNeeded
+            revalidate()
+        }
+
         withoutTrigger {
             for (i in 0 until languageCombo.itemCount) {
                 if (languageCombo.getItemAt(i).code == selectedLanguageCode(c.interfaceLanguage)) {
@@ -834,4 +855,27 @@ class GeneralPanel(
         /** How many handles the credit names before it starts counting the rest. */
         const val CREDIT_NAMES = 3
     }
+}
+
+/**
+ * [name] as a label text that draws in [font], with any part [font] cannot draw (a native name in
+ * Bengali, say) set in the bundled face that can. One font cannot do both: the interface font has
+ * no Bengali and the Bengali face has no Latin, so the name drew as boxes.
+ */
+internal fun languageLabel(name: String, font: Font): String {
+    if (font.canDisplayUpTo(name) == -1) return name
+    val fonts = FontRuns.resolve(name, font, font)
+    val html = StringBuilder("<html>")
+    var start = 0
+    while (start < name.length) {
+        val runFont = fonts[start]
+        var end = start + 1
+        while (end < name.length && fonts[end] === runFont) end++
+        val text = name.substring(start, end)
+            .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        if (runFont == null || runFont === font) html.append(text)
+        else html.append("<font face='").append(runFont.family).append("'>").append(text).append("</font>")
+        start = end
+    }
+    return html.append("</html>").toString()
 }

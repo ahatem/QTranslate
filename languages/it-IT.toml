@@ -297,6 +297,7 @@ fallback_hint = "La font di fallback viene usata per i caratteri che il font del
 loading_fonts = "<Caricamento font...>"
 font_preview_text = "La veloce volpe marrone salta sopra il cane pigro — 大きな茶色の狐が怠け者の犬を飛び越えた"
 language_files_immediate = "Creazione, modifica, importazione ed eliminazione dei file di traduzione hanno effetto immediato; Applica e Annulla non li riguardano."
+language_restart = "Riavvia QTranslate per mostrare tutte le finestre nella nuova lingua."
 ui_font_size_note = "Il carattere dell'interfaccia imposta solo la famiglia. La dimensione del testo segue la Scala interfaccia qui sopra; la dimensione del carattere memorizzata resta valida per questa configurazione."
 
 [settings_services]

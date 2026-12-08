@@ -295,6 +295,7 @@ icon_set = "Ícones:"
 icon_set_hint = "Qual conjunto de ícones usar. Um conjunto que não inclua um ícone específico usa o Lucide como reserva, então um conjunto parcial continua funcionando. Reinicie o QTranslate para alterar os ícones já exibidos na tela."
 automatic_fallback = "Automática (Recomendada)"
 language_files_immediate = "Criar, editar, importar e excluir arquivos de tradução tem efeito imediato; Aplicar e Cancelar não afetam essas ações."
+language_restart = "Reinicie o QTranslate para mostrar todas as janelas no novo idioma."
 ui_font_size_note = "A fonte da interface define apenas a família. O tamanho do texto segue a Escala da interface acima; o tamanho de fonte armazenado continua valendo para esta configuração."
 
 [settings_services]

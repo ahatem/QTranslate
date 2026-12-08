@@ -300,6 +300,7 @@ loading_fonts = "<Memuat font...>"
 font_preview_text = "The quick brown fox jumps over the lazy dog — 大きな茶色の狐が怠け者の犬を飛び越えた"
 automatic_fallback = "Otomatis (Disarankan)"
 language_files_immediate = "Membuat, mengedit, mengimpor, dan menghapus file terjemahan langsung berlaku; Terapkan dan Batal tidak memengaruhinya."
+language_restart = "Mulai ulang QTranslate untuk menampilkan semua jendela dalam bahasa baru."
 ui_font_size_note = "Font antarmuka menentukan jenis huruf. Ukuran teks mengikuti Skala UI di atas; ukuran font yang tersimpan tetap berlaku untuk konfigurasi ini."
 
 [settings_services]

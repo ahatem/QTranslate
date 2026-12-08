@@ -298,6 +298,7 @@ loading_fonts = "<Yazı tipleri yükleniyor...>"
 font_preview_text = "Pijamalı hasta yağız şoföre çabucak güvendi. — The quick brown fox jumps over the lazy dog"
 automatic_fallback = "Otomatik (Önerilen)"
 language_files_immediate = "Çeviri dosyalarını oluşturma, düzenleme, içe aktarma ve silme hemen geçerli olur; Uygula ve İptal bunları etkilemez."
+language_restart = "Tüm pencereleri yeni dilde göstermek için QTranslate'i yeniden başlatın."
 ui_font_size_note = "Arayüz yazı tipi yazı tipi ailesini belirler. Metin boyutu yukarıdaki KA Ölçeği'ni izler; kayıtlı yazı tipi boyutu bu yapılandırma için geçerliliğini korur."
 
 [settings_services]

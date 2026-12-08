@@ -261,6 +261,7 @@ clear_history_hint = "Saved translations are permanently deleted on exit when th
 language_group = "Language"
 interface_language = "Interface language"
 language_files_immediate = "Creating, editing, importing and deleting translation files take effect immediately; Apply and Cancel do not affect them."
+language_restart = "Restart QTranslate to show every window in the new language."
 edit_tooltip = "Edit this translation"
 edit_button = "Edit…"
 # %1$s = how many further translators are credited

@@ -297,6 +297,7 @@ loading_fonts = "<Betűtípusok betöltése...>"
 font_preview_text = "A gyors barna róka átugrik a lusta kutyán — The quick brown fox jumps over the lazy dog"
 automatic_fallback = "Automatikus (ajánlott)"
 language_files_immediate = "A fordítási fájlok létrehozása, szerkesztése, importálása és törlése azonnal érvénybe lép; az Alkalmaz és a Mégse nem érinti őket."
+language_restart = "Indítsa újra a QTranslate-et, hogy minden ablak az új nyelven jelenjen meg."
 ui_font_size_note = "A felület betűtípusa a betűcsaládot határozza meg. A szövegméret a fenti Felületskálát követi; a mentett betűméret továbbra is érvényes erre a konfigurációra."
 
 [settings_services]
