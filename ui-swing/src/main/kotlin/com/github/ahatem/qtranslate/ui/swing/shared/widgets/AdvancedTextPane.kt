@@ -42,6 +42,7 @@ import javax.swing.event.PopupMenuEvent
 import javax.swing.event.PopupMenuListener
 import javax.swing.text.AttributeSet
 import javax.swing.text.BadLocationException
+import javax.swing.text.DefaultCaret
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 import javax.swing.text.StyleContext
@@ -237,7 +238,7 @@ class AdvancedTextPane(
                 // so the new text is scanned for characters the primary font cannot draw.
                 document.removeDocumentListener(documentListener)
 
-                this.text = text
+                replaceRenderedText(text, isEditable)
                 lastRenderedText  = text
                 lastEmittedText   = text
                 undoManager.discardAllEdits()
@@ -252,6 +253,24 @@ class AdvancedTextPane(
                 lastRenderedCorrections = corrections
             }
 
+        }
+    }
+
+    /**
+     * Issue #416: a read-only result must start at the top. `setText` leaves the caret at the
+     * end of the inserted text and scrolls whatever viewport holds this pane down to it, which
+     * for a comparison board or Quick Translate is the whole board. Holding the caret still
+     * while the text is replaced clamps it to the start and leaves every viewport where it was.
+     * Editable panes keep Swing's normal caret behaviour.
+     */
+    private fun replaceRenderedText(text: String, isEditable: Boolean) {
+        val held = (caret as? DefaultCaret)?.takeIf { !isEditable }
+        val policy = held?.updatePolicy
+        held?.updatePolicy = DefaultCaret.NEVER_UPDATE
+        try {
+            this.text = text
+        } finally {
+            if (held != null && policy != null) held.updatePolicy = policy
         }
     }
 

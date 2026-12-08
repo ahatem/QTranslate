@@ -219,6 +219,53 @@ class AdvancedTextPaneTest {
         assertEquals("brand new translation".length, onEdt { pane.caretPosition })
     }
 
+    /** Issue #416: a read-only result starts at the top instead of at its last line. */
+    @Test
+    fun `a new read-only result leaves the caret at the start`() {
+        val pane = newPane()
+        onEdt { pane.render("first result", emptyList(), false) }
+        onEdt { pane.render("a much longer second result\n".repeat(40), emptyList(), false) }
+        assertEquals(0, onEdt { pane.caretPosition })
+    }
+
+    /** Issue #416: a comparison board or Quick Translate viewport must not jump to a card's end. */
+    @Test
+    fun `a new read-only result does not scroll the viewport that holds it`() {
+        val pane = newPane()
+        val scroll = onEdt {
+            JScrollPane(pane).apply {
+                setSize(300, 120)
+                pane.render("short", emptyList(), false)
+                validate()
+            }
+        }
+        onEdt {
+            pane.render("line of a long translated result\n".repeat(80), emptyList(), false)
+            scroll.validate()
+        }
+        onEdt { }
+        assertEquals(0, onEdt { scroll.verticalScrollBar.value })
+        assertEquals(0, onEdt { pane.caretPosition })
+    }
+
+    /** Issue #416: the output view takes its colour from the theme's `TextPane.background`. */
+    @Test
+    fun `a read-only pane follows the theme's text pane background`() {
+        val themed = java.awt.Color(250, 251, 252)
+        val previous = javax.swing.UIManager.get("TextPane.background")
+        try {
+            javax.swing.UIManager.put("TextPane.background", javax.swing.plaf.ColorUIResource(themed))
+            val pane = newPane()
+            onEdt {
+                pane.render("result", emptyList(), false)
+                pane.updateUI()
+            }
+            assertEquals(themed, onEdt { pane.background })
+        } finally {
+            javax.swing.UIManager.put("TextPane.background", previous)
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Direction
     // -----------------------------------------------------------------------
