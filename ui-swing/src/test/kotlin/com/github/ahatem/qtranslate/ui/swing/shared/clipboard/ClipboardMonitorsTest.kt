@@ -61,11 +61,29 @@ class ClipboardMonitorsTest {
     }
 
     @Test
-    fun `windows monitor maps a zero sequence to unavailable`() {
-        // GetClipboardSequenceNumber returns zero on failure, so zero is never a token.
-        val monitor = WindowsClipboardChangeMonitor(FakeUser32(sequence = 0))
+    fun `windows monitor accepts the zero sequence of a fresh logon session`() {
+        // After a reboot the sequence stays zero until the first clipboard write (#445).
+        val user32 = FakeUser32(sequence = 0)
+        val monitor = WindowsClipboardChangeMonitor(user32)
 
-        assertNull(monitor.mark())
+        val token = monitor.mark()
+        assertEquals(0L, token)
+        assertFalse(monitor.hasChangedSince(token!!))
+
+        user32.sequence = 1
+        assertTrue(monitor.hasChangedSince(token))
+    }
+
+    @Test
+    fun `windows monitor never reads a zero sequence as a change`() {
+        // Zero after a real token is the native failure value, not a new generation.
+        val user32 = FakeUser32(sequence = 7)
+        val monitor = WindowsClipboardChangeMonitor(user32)
+
+        val token = monitor.mark()!!
+        user32.sequence = 0
+
+        assertFalse(monitor.hasChangedSince(token))
     }
 
     @Test
