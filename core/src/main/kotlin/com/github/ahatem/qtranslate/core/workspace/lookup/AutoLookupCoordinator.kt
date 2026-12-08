@@ -1,11 +1,10 @@
-package com.github.ahatem.qtranslate.ui.swing.main.lookup
+package com.github.ahatem.qtranslate.core.workspace.lookup
 
 import com.github.ahatem.qtranslate.api.language.LanguageCode
 import com.github.ahatem.qtranslate.core.main.mvi.MainIntent
 import com.github.ahatem.qtranslate.core.main.mvi.MainState
 import com.github.ahatem.qtranslate.core.settings.data.DictionaryAutoSource
 import com.github.ahatem.qtranslate.core.settings.mvi.SettingsState
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
@@ -13,8 +12,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.swing.Swing
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 
 /**
  * Keeps the dictionary in step with the translation on screen.
@@ -35,6 +34,10 @@ import kotlinx.coroutines.withContext
  * It never opens the floating dictionary popup. That popup opens on request (`Ctrl+D`) and nothing
  * else: the popup does not open by itself whenever a single word is translated, as the 1.4.0
  * release notes state. Opening it from here would reinstate a removed behaviour.
+ *
+ * ### Threading
+ * [setDictionarySearchWord] touches the dock's search field, so it always runs in [uiContext].
+ * The window passes its toolkit's dispatcher; nothing else here needs one.
  */
 class AutoLookupCoordinator(
     private val mainState: StateFlow<MainState>,
@@ -42,6 +45,7 @@ class AutoLookupCoordinator(
     private val dispatch: (MainIntent) -> Unit,
     private val isMainVisible: () -> Boolean,
     private val setDictionarySearchWord: (String) -> Unit,
+    private val uiContext: CoroutineContext,
 ) {
     suspend fun observe() {
         mainState
@@ -119,7 +123,7 @@ class AutoLookupCoordinator(
 
                 // Automatic lookup only refreshes a dictionary already visible in the main window; it never opens one.
                 if (key.panelVisible && key.mainVisible) {
-                    withContext(Dispatchers.Swing) {
+                    withContext(uiContext) {
                         setDictionarySearchWord(word)
                     }
                     // The word is one side of the pair; the dictionary is pointed at the other.

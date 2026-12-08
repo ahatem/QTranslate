@@ -1,11 +1,5 @@
-package com.github.ahatem.qtranslate.ui.swing.settings.panels
+package com.github.ahatem.qtranslate.core.settings.data
 
-import com.github.ahatem.qtranslate.core.settings.data.Configuration
-import com.github.ahatem.qtranslate.core.settings.data.HotkeyAction
-import com.github.ahatem.qtranslate.core.settings.data.HotkeyBinding
-import com.github.ahatem.qtranslate.core.settings.data.HotkeyScope
-import com.github.ahatem.qtranslate.core.settings.data.HotkeyPresetKind
-import com.github.ahatem.qtranslate.core.settings.data.HotkeyPresets
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import kotlin.test.Test

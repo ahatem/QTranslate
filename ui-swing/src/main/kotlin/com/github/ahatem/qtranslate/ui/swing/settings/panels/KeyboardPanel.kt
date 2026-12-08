@@ -7,6 +7,7 @@ import com.github.ahatem.qtranslate.core.settings.data.HotkeyAction
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyBinding
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyConflict
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyConflictDetector
+import com.github.ahatem.qtranslate.core.settings.data.HotkeyDraftOperations
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyPresetKind
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyPresets
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyScope
@@ -1379,6 +1380,7 @@ class KeyboardPanel(
         showShortcut.repaint()
     }
 
+    /** Splits a binding into individual displayable key tokens, one chip each. */
     private fun tokenizeBinding(binding: HotkeyBinding): List<String> = buildList {
         if (binding.modifiers and InputEvent.CTRL_DOWN_MASK != 0) add("Ctrl")
         if (binding.modifiers and InputEvent.ALT_DOWN_MASK != 0) add("Alt")
@@ -1569,15 +1571,6 @@ class KeyboardPanel(
                     x += if (mirrored) -(size.width + gap) else size.width + gap
                 }
             }
-        }
-
-        /** Splits a binding into individual displayable key tokens. */
-        private fun tokenizeBinding(binding: HotkeyBinding): List<String> = buildList {
-            if (binding.modifiers and InputEvent.CTRL_DOWN_MASK  != 0) add("Ctrl")
-            if (binding.modifiers and InputEvent.ALT_DOWN_MASK   != 0) add("Alt")
-            if (binding.modifiers and InputEvent.SHIFT_DOWN_MASK != 0) add("Shift")
-            if (binding.modifiers and InputEvent.META_DOWN_MASK  != 0) add("⌘")
-            add(KeyEvent.getKeyText(binding.keyCode))
         }
     }
 

@@ -11,6 +11,7 @@ import com.github.ahatem.qtranslate.core.settings.data.HotkeyBinding
 import com.github.ahatem.qtranslate.core.settings.data.OcrPostSelectionAction
 import com.github.ahatem.qtranslate.core.settings.mvi.SettingsStore
 import com.github.ahatem.qtranslate.ui.swing.shared.util.connectedUsableScreenBounds
+import com.github.ahatem.qtranslate.ui.swing.shared.util.formatChord
 import com.github.ahatem.qtranslate.ui.swing.shared.util.getVirtualScreenBounds
 import com.github.ahatem.qtranslate.ui.swing.shared.util.toImageData
 import java.awt.*
@@ -242,12 +243,6 @@ class SnippingToolDialog(
         return if (display.isBlank()) base else "$base ($display)"
     }
 
-    private fun formatShortcut(binding: HotkeyBinding): String = buildList {
-        if (binding.modifiers and java.awt.event.InputEvent.CTRL_DOWN_MASK != 0) add("Ctrl")
-        if (binding.modifiers and java.awt.event.InputEvent.ALT_DOWN_MASK != 0) add("Alt")
-        if (binding.modifiers and java.awt.event.InputEvent.SHIFT_DOWN_MASK != 0) add("Shift")
-        if (binding.modifiers and java.awt.event.InputEvent.META_DOWN_MASK != 0) add("Meta")
-        add(KeyEvent.getKeyText(binding.keyCode))
-    }.joinToString("+")
+    private fun formatShortcut(binding: HotkeyBinding): String = formatChord(binding.keyCode, binding.modifiers)
 
 }

@@ -1,13 +1,14 @@
-package com.github.ahatem.qtranslate.ui.swing.settings.panels
+package com.github.ahatem.qtranslate.core.settings.data
 
-import com.github.ahatem.qtranslate.core.settings.data.Configuration
-import com.github.ahatem.qtranslate.core.settings.data.HotkeyAction
-import com.github.ahatem.qtranslate.core.settings.data.HotkeyBinding
-import com.github.ahatem.qtranslate.core.settings.data.HotkeyPresetKind
-import com.github.ahatem.qtranslate.core.settings.data.HotkeyPresets
-import com.github.ahatem.qtranslate.core.settings.data.HotkeyScope
-
-internal object HotkeyDraftOperations {
+/**
+ * Edits to the hotkey part of a [Configuration], as the keyboard settings page applies them to
+ * its draft.
+ *
+ * Every edit goes through [replaceBinding], which keeps each binding in the list it belongs to:
+ * OCR actions in `ocrHotkeys`, writing actions in `writingHotkeys`, everything else in the
+ * legacy `hotkeys` list that a v7 build can still read.
+ */
+object HotkeyDraftOperations {
 
     fun replaceBinding(configuration: Configuration, binding: HotkeyBinding): Configuration {
         // Post-v7 rows must never leak into the legacy `hotkeys` list, so a downgrade
