@@ -10,6 +10,7 @@ import com.github.ahatem.qtranslate.ui.swing.shared.util.createButtonWithIcon
 import com.github.ahatem.qtranslate.ui.swing.shared.widgets.Renderable
 import java.awt.BorderLayout
 import java.awt.ComponentOrientation
+import java.awt.Dimension
 import com.formdev.flatlaf.util.UIScale
 import javax.swing.BorderFactory
 import javax.swing.Box
@@ -34,7 +35,11 @@ class TranslationHistoryBar(
     private val imageTranslateButton = OcrSplitButton(onImageTranslate, onOcrSettings, onOpenOcrWorkspace)
     private val documentTranslateButton = createButtonWithIcon(iconManager, Icons.DOCUMENT, 16)
 
-    private val statusLabel = JLabel().apply {
+    // No minimum width: a narrow window shortens the sentence with an ellipsis instead of running
+    // it under the OCR and document buttons. The tooltip keeps the full sentence.
+    private val statusLabel = object : JLabel() {
+        override fun getMinimumSize(): Dimension = Dimension(0, super.getMinimumSize().height)
+    }.apply {
         border = BorderFactory.createEmptyBorder(0, 8, 0, 8)
     }
 
@@ -74,7 +79,9 @@ class TranslationHistoryBar(
         forwardButton.addActionListener { onForward() }
         documentTranslateButton.addActionListener { onDocumentTranslate() }
 
-        add(leftGroup, BorderLayout.LINE_START)
+        // The centre, not LINE_START: BorderLayout gives an edge its whole preferred width, so the
+        // status sentence overlapped the buttons in a narrow window. The centre gets what is left.
+        add(leftGroup, BorderLayout.CENTER)
         add(rightGroup, BorderLayout.LINE_END)
     }
 
@@ -103,6 +110,7 @@ class TranslationHistoryBar(
 
     override fun render(state: TranslationHistoryBarState) {
         statusLabel.text = state.statusText
+        statusLabel.toolTipText = state.statusText
         renderControls(state)
     }
 
