@@ -19,6 +19,9 @@ updates:
       - dependency-name: "*"
         update-types:
           - version-update:semver-major
+      # 11.5 is compiled for Java 21; the portable JAR still supports Java 17 (#449).
+      - dependency-name: "com.miglayout:*"
+        versions: [">= 11.5"]
     groups:
       gradle-patch:
         update-types:

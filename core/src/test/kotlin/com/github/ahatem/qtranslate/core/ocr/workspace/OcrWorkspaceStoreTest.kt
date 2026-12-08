@@ -94,6 +94,33 @@ class OcrWorkspaceStoreTest {
     }
 
     @Test
+    fun `an image handed over with an error shows it without recognizing again`() = runTest {
+        val ocr = RecordingOcrService()
+        ocr.responder = { Ok(OCRResponse("found with another language")) }
+        val fixture = fixture(this, ocr)
+
+        val token = fixture.store.beginImageInput()!!
+        fixture.store.completeImageInput(
+            token = token,
+            image = fixture.image,
+            label = "capture",
+            autoRun = true,
+            initialError = OcrWorkspaceError.NoText,
+        )
+        advanceUntilIdle()
+
+        val state = fixture.store.state.value
+        assertEquals(OcrWorkspaceError.NoText, state.error)
+        assertTrue(state.hasImage, "the capture is kept for the next attempt")
+        assertTrue(ocr.requests.isEmpty(), "the same engine and language would fail the same way")
+
+        fixture.store.runOcr()
+        advanceUntilIdle()
+        assertEquals("found with another language", fixture.store.state.value.recognizedText)
+        assertNull(fixture.store.state.value.error)
+    }
+
+    @Test
     fun `a provider failure is recoverable and a retry can succeed`() = runTest {
         val ocr = RecordingOcrService()
         ocr.responder = { Err(ServiceError.InvalidResponseError("provider detail")) }
@@ -109,6 +136,32 @@ class OcrWorkspaceStoreTest {
         advanceUntilIdle()
         assertEquals("after retry", fixture.store.state.value.recognizedText)
         assertNull(fixture.store.state.value.error)
+    }
+
+    @Test
+    fun `an image opened with no provider reports the missing provider instead of a silent ready`() = runTest {
+        val ocr = RecordingOcrService()
+        ocr.responder = { Ok(OCRResponse("recognized once a provider exists")) }
+        val fixture = fixture(this, ocr)
+        val services = fixture.services.value
+        fixture.services.value = emptyMap()
+        advanceUntilIdle()
+        assertTrue(fixture.store.state.value.needsProvider)
+
+        fixture.store.openImage(fixture.image, "capture", autoRun = true)
+        advanceUntilIdle()
+
+        val state = fixture.store.state.value
+        assertEquals(OcrWorkspaceError.NoProvider, state.error)
+        assertFalse(state.isRecognizing)
+        assertTrue(state.hasImage, "the image stays so it can be recognized after setup")
+        assertTrue(ocr.requests.isEmpty())
+
+        fixture.services.value = services
+        advanceUntilIdle()
+        assertFalse(fixture.store.state.value.needsProvider)
+        assertNull(fixture.store.state.value.error, "a provider becoming available resolves the failure")
+        assertTrue(fixture.store.state.value.canRunOcr)
     }
 
     @Test

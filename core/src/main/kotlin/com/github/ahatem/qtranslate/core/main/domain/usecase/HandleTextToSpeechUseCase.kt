@@ -130,7 +130,13 @@ class HandleTextToSpeechUseCase(
 
                         val bytes: ByteArray? = withContext(Dispatchers.IO) {
                             try {
-                                java.net.URI(audio.url).toURL().readBytes()
+                                // Bounded like the request that produced the URL: a stalled
+                                // stream otherwise held "Downloading audio" with no end.
+                                val connection = java.net.URI(audio.url).toURL().openConnection().apply {
+                                    connectTimeout = AppConstants.TTS_TIMEOUT_MS.toInt()
+                                    readTimeout = AppConstants.TTS_TIMEOUT_MS.toInt()
+                                }
+                                connection.getInputStream().use { it.readBytes() }
                             } catch (cancellation: CancellationException) {
                                 throw cancellation
                             } catch (e: Exception) {

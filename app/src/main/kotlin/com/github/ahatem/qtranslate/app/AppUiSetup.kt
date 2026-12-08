@@ -2,14 +2,12 @@ package com.github.ahatem.qtranslate.app
 
 import com.formdev.flatlaf.FlatLaf
 import com.formdev.flatlaf.fonts.inter.FlatInterFont
-import com.formdev.flatlaf.util.FontUtils
 import com.github.ahatem.qtranslate.core.settings.data.Configuration
 import com.github.ahatem.qtranslate.ui.swing.shared.fonts.NotoNaskhArabicFont
 import com.github.ahatem.qtranslate.ui.swing.shared.fonts.PortableFallbackFonts
 import com.github.ahatem.qtranslate.ui.swing.shared.fonts.RubikSansFont
 import com.github.ahatem.qtranslate.ui.swing.shared.theme.ThemeManager
-import com.github.ahatem.qtranslate.ui.swing.shared.util.scaledUiFont
-import java.awt.Font
+import com.github.ahatem.qtranslate.ui.swing.shared.theme.installInterfaceDefaults
 import java.awt.Insets
 import java.awt.RenderingHints
 import javax.swing.UIManager
@@ -34,7 +32,7 @@ object AppUiSetup {
         installFonts()
         applyTheme(config, themeManager)
         applyFont(config)
-        applyTweaks(config)
+        applyTweaks()
     }
 
 
@@ -70,18 +68,13 @@ object AppUiSetup {
     }
 
     private fun applyFont(config: Configuration) {
-        val scaled = config.scaledUiFont
-        UIManager.put(
-            "defaultFont",
-            FontUtils.getCompositeFont(scaled.name, Font.PLAIN, scaled.size)
-        )
+        installInterfaceDefaults(config)
     }
 
-    private fun applyTweaks(config: Configuration) {
+    private fun applyTweaks() {
         UIManager.put("ScrollBar.trackInsets",       Insets(2, 4, 2, 4))
         UIManager.put("ScrollBar.thumbInsets",       Insets(2, 2, 2, 2))
         UIManager.put("TitlePane.showIcon",          false)
         UIManager.put("ScrollBar.showButtons",       false)
-        UIManager.put("TitlePane.unifiedBackground", config.useUnifiedTitleBar)
     }
 }

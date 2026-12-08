@@ -1,11 +1,13 @@
 package com.github.ahatem.qtranslate.ui.swing.snippingtool
 
 import com.formdev.flatlaf.FlatClientProperties
+import com.github.ahatem.qtranslate.ui.swing.shared.util.withAlpha
 import java.awt.*
 import java.awt.geom.RoundRectangle2D
+import java.awt.event.ActionEvent
+import java.awt.event.KeyEvent
 import java.awt.image.BufferedImage
 import javax.swing.*
-import kotlin.math.roundToInt
 
 class ScreenCapturePanel(
     private val onTranslate: (BufferedImage) -> Unit,
@@ -14,13 +16,20 @@ class ScreenCapturePanel(
     private val onSaveImage: (BufferedImage) -> Unit,
     private val onRecrop: () -> Unit,
     private val onCancel: () -> Unit,
+    private val onWorkspace: (BufferedImage) -> Unit = {},
     private val buttonLabels: ButtonLabels = ButtonLabels(),
     private val buttonTooltips: ButtonTooltips = ButtonTooltips(),
+    /**
+     * What Enter and a double-click on the selection do. Its toolbar button, if it has one, is
+     * the accented one, so the toolbar shows what confirming the selection will do.
+     */
+    val primaryAction: CaptureToolbarAction = CaptureToolbarAction.TRANSLATE,
 ) : JLayeredPane() {
 
     data class ButtonLabels(
         val translate: String  = "Translate",
         val copyText: String   = "Copy Text",
+        val workspace: String  = "Workspace",
         val copyImage: String  = "Copy Image",
         val saveImage: String  = "Save Image",
         val recrop: String     = "Re-crop",
@@ -31,24 +40,62 @@ class ScreenCapturePanel(
     data class ButtonTooltips(
         val translate: String  = "OCR and translate the captured region",
         val copyText: String   = "Recognize text and copy to clipboard",
+        val workspace: String  = "Open the capture in the OCR Workspace",
         val copyImage: String  = "Copy image to clipboard",
         val saveImage: String  = "Save captured image as PNG",
         val recrop: String     = "Clear selection and draw a new one",
         val cancel: String     = "Close the capture tool",
     )
 
-    private val actionButtons = mutableMapOf<CaptureToolbarAction, JButton>()
     private val selectionDependentButtons = mutableListOf<JButton>()
 
     private var currentState: ScreenCaptureState? = null
 
     /**
+     * Device-resolution captures of the scaled displays. A selection that lies on one of them is
+     * cropped from its real pixels instead of the logical composite, which on a 150% display
+     * holds only two thirds of them.
+     */
+    var displayCaptures: List<DisplayCapture> = emptyList()
+
+    /** The instruction shown before anything is selected, or null for none. */
+    var hint: String? = null
+
+    /** Where the hint is centred: the panel-local bounds of the display under the pointer. */
+    var hintArea: Rectangle? = null
+
+    /**
      * The primary Translate action of the capture toolbar. Exposed so the owning
-     * dialog can install it as the root pane's default button (#364). It is
+     * dialog can install it as the root pane's default button. It is
      * disabled while no valid selection exists, so Enter can only trigger a real
      * capture.
      */
     val translateButton: JButton = createTranslateButton()
+
+    /**
+     * The accented toolbar button for [primaryAction]; null when the action has no button of its
+     * own (it lives in the "..." menu).
+     */
+    var primaryButton: JButton? = null
+        private set
+
+    /** Runs [primaryAction], as Enter or a double-click on the selection does. */
+    fun confirm() = trigger(primaryAction)
+
+    /**
+     * Makes Enter in [rootPane]'s window confirm the selection. This is a plain binding rather
+     * than a default button: the primary action may have no button, or lose it to the compact
+     * toolbar's menu, where a default button would stop answering. [trigger] ignores it until a
+     * selection exists, and Space still presses a focused toolbar button.
+     */
+    fun installConfirmKey(rootPane: JRootPane) {
+        rootPane.defaultButton = null
+        rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
+            .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), CONFIRM_KEY)
+        rootPane.actionMap.put(CONFIRM_KEY, object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent?) = confirm()
+        })
+    }
 
     private val buttonsPanel: JPanel
     private val fullToolbarContents: List<Component>
@@ -60,7 +107,7 @@ class ScreenCapturePanel(
         JButton("\u22ef").apply {
             toolTipText = buttonLabels.moreActions
             accessibleContext.accessibleName = buttonLabels.moreActions
-            addActionListener { overflowMenu().show(this, 0, height) }
+            addActionListener { (if (compactToolbar) overflowMenu() else moreMenu()).show(this, 0, height) }
         }
     }
 
@@ -92,7 +139,7 @@ class ScreenCapturePanel(
 
         // The toolbar (and the Translate action with it) only makes sense once a
         // real region is selected; keep the primary action disabled before that so
-        // the dialog's default button cannot fire an empty capture (#364). The
+        // the dialog's default button cannot fire an empty capture. The
         // validity rule mirrors ScreenCaptureController.mouseReleased.
         val selection = state.selection
         val validSelection = selection != null && selection.width > 0 && selection.height > 0
@@ -109,8 +156,38 @@ class ScreenCapturePanel(
     }
 
     fun getSelectedImage(): BufferedImage? {
+        val (source, crop) = selectedSource() ?: return null
+        // Copy the crop: a subimage shares the whole screenshot's raster and would keep it alive
+        // for as long as the workspace or a workflow holds the capture.
+        val copy = BufferedImage(crop.width, crop.height, BufferedImage.TYPE_INT_RGB)
+        val g = copy.createGraphics()
+        try {
+            g.drawImage(
+                source,
+                0, 0, crop.width, crop.height,
+                crop.x, crop.y, crop.x + crop.width, crop.y + crop.height,
+                null,
+            )
+        } finally {
+            g.dispose()
+        }
+        return copy
+    }
+
+    /** The real pixel size of the current selection, as it will be captured. */
+    internal fun selectedPixelSize(): Dimension? = selectedSource()?.second?.size
+
+    /** The image the selection is cut from and the crop within it, native resolution first. */
+    private fun selectedSource(): Pair<BufferedImage, Rectangle>? {
         val state = currentState ?: return null
         val selection = state.selection ?: return null
+        displayCaptures.firstNotNullOfOrNull { display ->
+            CaptureGeometry.selectionToDisplayImage(
+                selection = selection,
+                displayBounds = display.bounds,
+                nativeSize = Dimension(display.image.width, display.image.height),
+            )?.let { display.image to it }
+        }?.let { return it }
         val panelSize = if (width > 0 && height > 0) {
             size
         } else {
@@ -123,12 +200,7 @@ class ScreenCapturePanel(
             screenshot = state.screenshot,
             panelSize = panelSize,
         ) ?: return null
-        return state.screenshot.getSubimage(
-            imageSelection.x,
-            imageSelection.y,
-            imageSelection.width,
-            imageSelection.height,
-        )
+        return state.screenshot to imageSelection
     }
 
     /** Invokes a toolbar action as if its button was pressed, if the action is currently valid. */
@@ -146,15 +218,13 @@ class ScreenCapturePanel(
         when (action) {
             CaptureToolbarAction.TRANSLATE -> onTranslate(image)
             CaptureToolbarAction.COPY_TEXT -> onCopyText(image)
+            CaptureToolbarAction.WORKSPACE -> onWorkspace(image)
             CaptureToolbarAction.COPY_IMAGE -> onCopyImage(image)
             CaptureToolbarAction.SAVE_IMAGE -> onSaveImage(image)
             CaptureToolbarAction.RECROP,
             CaptureToolbarAction.CANCEL -> Unit
         }
     }
-
-    /** The button for [action], for tooltip/shortcut tests and future accessibility wiring. */
-    internal fun buttonFor(action: CaptureToolbarAction): JButton? = actionButtons[action]
 
     // ─────────────────────────────────────────────────────────────────────────
     // Painting
@@ -170,42 +240,49 @@ class ScreenCapturePanel(
 
         g2d.drawImage(state.screenshot, 0, 0, width, height, null)
 
-        val overlayAlpha = 200
-        val baseColor = UIManager.getColor("Panel.background") ?: Color.BLACK
-        g2d.composite = AlphaComposite.SrcOver.derive(overlayAlpha / 255f)
-        g2d.color = Color(baseColor.red, baseColor.green, baseColor.blue, overlayAlpha)
-
-        state.selection?.takeIf { it.width > 0 && it.height > 0 }?.let { sel ->
-            // Dim everything outside the selection
-            g2d.fillRect(0, 0, width, sel.y)
-            g2d.fillRect(0, sel.y + sel.height, width, height - (sel.y + sel.height))
-            g2d.fillRect(0, sel.y, sel.x, sel.height)
-            g2d.fillRect(sel.x + sel.width, sel.y, width - (sel.x + sel.width), sel.height)
-
-            g2d.composite = AlphaComposite.SrcOver
-
-            // Dashed selection border
-            val borderColor = UIManager.getColor("Component.focusedBorderColor") ?: Color(0, 120, 215)
-            g2d.color = borderColor
-            g2d.stroke = BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f, floatArrayOf(4f, 4f), 0f)
-            g2d.drawRect(sel.x, sel.y, sel.width, sel.height)
-
-            // 15% tinted fill inside selection
-            val fillColor = UIManager.getColor("TextField.selectionBackground")?.let {
-                Color(it.red, it.green, it.blue, (255 * 0.15).roundToInt())
-            } ?: Color(0, 120, 215, (255 * 0.15).roundToInt())
-            g2d.color = fillColor
-            g2d.fillRect(sel.x + 1, sel.y + 1, sel.width - 1, sel.height - 1)
-
-            // Corner resize handles
-            paintCornerHandles(g2d, sel)
-
-            // Dimensions badge
-            paintDimensionsLabel(g2d, sel)
-
-        } ?: run {
+        // A light black dim keeps the desktop readable: the text being selected is what the
+        // user needs to see most. The selection itself stays at full brightness.
+        g2d.color = DIM_COLOR
+        val sel = state.selection?.takeIf { it.width > 0 && it.height > 0 }
+        if (sel == null) {
             g2d.fillRect(0, 0, width, height)
+            if (state.mode == CaptureMode.IDLE) paintHint(g2d)
+            return
         }
+
+        g2d.fillRect(0, 0, width, sel.y)
+        g2d.fillRect(0, sel.y + sel.height, width, height - (sel.y + sel.height))
+        g2d.fillRect(0, sel.y, sel.x, sel.height)
+        g2d.fillRect(sel.x + sel.width, sel.y, width - (sel.x + sel.width), sel.height)
+
+        g2d.color = UIManager.getColor("Component.focusedBorderColor") ?: Color(0, 120, 215)
+        g2d.stroke = SELECTION_STROKE
+        g2d.drawRect(sel.x, sel.y, sel.width, sel.height)
+
+        paintCornerHandles(g2d, sel)
+        paintDimensionsLabel(g2d, sel)
+    }
+
+    /** A pill at the top of the display under the pointer that says what to do and how to leave. */
+    private fun paintHint(g2d: Graphics2D) {
+        val text = hint?.takeIf { it.isNotBlank() } ?: return
+        val area = hintArea ?: Rectangle(0, 0, width, height)
+        g2d.font = (UIManager.getFont("Label.font") ?: g2d.font).deriveFont(Font.PLAIN, 14f)
+        val fm = g2d.fontMetrics
+        val padX = 16
+        val padY = 9
+        val pillW = fm.stringWidth(text) + padX * 2
+        val pillH = fm.height + padY * 2
+        val x = area.x + (area.width - pillW) / 2
+        val y = area.y + 32
+        g2d.color = Color(20, 20, 20, 225)
+        g2d.fill(
+            RoundRectangle2D.Float(
+                x.toFloat(), y.toFloat(), pillW.toFloat(), pillH.toFloat(), pillH.toFloat(), pillH.toFloat(),
+            )
+        )
+        g2d.color = Color.WHITE
+        g2d.drawString(text, x + padX, y + padY + fm.ascent)
     }
 
     private fun paintCornerHandles(g2d: Graphics2D, sel: Rectangle) {
@@ -232,7 +309,8 @@ class ScreenCapturePanel(
     }
 
     private fun paintDimensionsLabel(g2d: Graphics2D, sel: Rectangle) {
-        val label = "${sel.width} × ${sel.height} px"
+        val pixels = selectedPixelSize() ?: Dimension(sel.width, sel.height)
+        val label = "${pixels.width} × ${pixels.height} px"
         val labelFont = g2d.font.deriveFont(Font.BOLD, 11f)
         g2d.font = labelFont
         val fm = g2d.fontMetrics
@@ -266,23 +344,24 @@ class ScreenCapturePanel(
         toolTipText = buttonTooltips.translate
         addActionListener { getSelectedImage()?.let(onTranslate) }
         alignmentY = Component.CENTER_ALIGNMENT
-        actionButtons[CaptureToolbarAction.TRANSLATE] = this
     }
 
     private fun createButtonsPanel(): JPanel {
         val translateBtn = translateButton
-        val copyTextBtn  = flatBtn(buttonLabels.copyText,  buttonTooltips.copyText)  { getSelectedImage()?.let(onCopyText)  }
-        val copyImageBtn = flatBtn(buttonLabels.copyImage, buttonTooltips.copyImage) { getSelectedImage()?.let(onCopyImage) }
-        val saveImageBtn = flatBtn(buttonLabels.saveImage, buttonTooltips.saveImage) { getSelectedImage()?.let(onSaveImage) }
-        val recropBtn    = flatBtn(buttonLabels.recrop,    buttonTooltips.recrop)    { onRecrop()    }
-        val cancelBtn    = flatBtn(buttonLabels.cancel,    buttonTooltips.cancel)    { onCancel()    }
-        actionButtons[CaptureToolbarAction.COPY_TEXT] = copyTextBtn
-        actionButtons[CaptureToolbarAction.COPY_IMAGE] = copyImageBtn
-        actionButtons[CaptureToolbarAction.SAVE_IMAGE] = saveImageBtn
-        actionButtons[CaptureToolbarAction.RECROP] = recropBtn
-        actionButtons[CaptureToolbarAction.CANCEL] = cancelBtn
-        selectionDependentButtons += listOf(copyTextBtn, copyImageBtn, saveImageBtn)
-        selectionDependentButtons += translateBtn
+        val copyTextBtn  = flatBtn(buttonLabels.copyText,  buttonTooltips.copyText)  { trigger(CaptureToolbarAction.COPY_TEXT) }
+        val workspaceBtn = flatBtn(buttonLabels.workspace, buttonTooltips.workspace) { trigger(CaptureToolbarAction.WORKSPACE) }
+        val cancelBtn    = flatBtn(buttonLabels.cancel,    buttonTooltips.cancel)    { onCancel() }
+        selectionDependentButtons += listOf(translateBtn, copyTextBtn, workspaceBtn)
+        primaryButton = when (primaryAction) {
+            CaptureToolbarAction.TRANSLATE -> translateBtn
+            CaptureToolbarAction.COPY_TEXT -> copyTextBtn
+            CaptureToolbarAction.WORKSPACE -> workspaceBtn
+            else -> null
+        }
+        if (primaryButton !== translateBtn) {
+            translateBtn.putClientProperty(FlatClientProperties.BUTTON_TYPE, "toolBarButton")
+            primaryButton?.putClientProperty(FlatClientProperties.BUTTON_TYPE, "default")
+        }
 
         return object : JPanel() {
             override fun paintComponent(g: Graphics) {
@@ -291,11 +370,11 @@ class ScreenCapturePanel(
                 g2d.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
 
                 val bg = UIManager.getColor("Panel.background") ?: Color(40, 40, 40)
-                g2d.color = Color(bg.red, bg.green, bg.blue, 215)
+                g2d.color = bg.withAlpha(215)
                 g2d.fillRoundRect(0, 0, width, height, 14, 14)
 
                 val border = UIManager.getColor("Component.borderColor") ?: Color(80, 80, 80)
-                g2d.color = Color(border.red, border.green, border.blue, 160)
+                g2d.color = border.withAlpha(160)
                 g2d.stroke = BasicStroke(1.5f)
                 g2d.draw(RoundRectangle2D.Float(0.75f, 0.75f, width - 1.5f, height - 1.5f, 14f, 14f))
 
@@ -315,20 +394,21 @@ class ScreenCapturePanel(
             add(makeSeparator())
             add(Box.createHorizontalStrut(6))
 
-            // ── Group 2: copy / save ─────────────────────────────────────────
+            // ── Group 2: the other ways to use the text ──────────────────────
             add(copyTextBtn)
             add(Box.createHorizontalStrut(2))
-            add(copyImageBtn)
-            add(Box.createHorizontalStrut(2))
-            add(saveImageBtn)
+            add(workspaceBtn)
 
             // ── Separator ───────────────────────────────────────────────────
             add(Box.createHorizontalStrut(6))
             add(makeSeparator())
             add(Box.createHorizontalStrut(6))
 
-            // ── Group 3: utility ─────────────────────────────────────────────
-            add(recropBtn)
+            // ── Group 3: image actions behind "...", then leave ─────────────
+            add(overflowButton.apply {
+                putClientProperty(FlatClientProperties.BUTTON_TYPE, "toolBarButton")
+                alignmentY = Component.CENTER_ALIGNMENT
+            })
             add(Box.createHorizontalStrut(2))
             add(cancelBtn)
             add(Box.createHorizontalStrut(2))
@@ -358,7 +438,7 @@ class ScreenCapturePanel(
         }
         override fun paintComponent(g: Graphics) {
             val c = UIManager.getColor("Component.borderColor") ?: Color(100, 100, 100)
-            g.color = Color(c.red, c.green, c.blue, 100)
+            g.color = c.withAlpha(100)
             g.drawLine(0, 2, 0, height - 2)
         }
     }
@@ -411,15 +491,43 @@ class ScreenCapturePanel(
         return CaptureGeometry.toolbarPosition(selection, buttonsPanel.size, size, displays, virtualOrigin)
     }
 
-    /** The same actions and enabled states as the full toolbar, without a second workflow path. */
-    internal fun overflowMenu(): JPopupMenu = JPopupMenu().apply {
-        CaptureToolbarAction.entries.forEach { action ->
-            val button = actionButtons.getValue(action)
-            add(JMenuItem(button.text).apply {
-                isEnabled = button.isEnabled
+    /** Every action, for the compact toolbar that only has room for Translate and "...". */
+    internal fun overflowMenu(): JPopupMenu = actionMenu(CaptureToolbarAction.entries)
+
+    /** The image actions the full toolbar keeps out of its row. */
+    internal fun moreMenu(): JPopupMenu = actionMenu(MORE_ACTIONS)
+
+    private fun actionMenu(actions: List<CaptureToolbarAction>): JPopupMenu = JPopupMenu().apply {
+        actions.forEach { action ->
+            add(JMenuItem(label(action)).apply {
+                isEnabled = action in ALWAYS_AVAILABLE || translateButton.isEnabled
                 addActionListener { trigger(action) }
             })
         }
+    }
+
+    private fun label(action: CaptureToolbarAction): String = when (action) {
+        CaptureToolbarAction.TRANSLATE -> buttonLabels.translate
+        CaptureToolbarAction.COPY_TEXT -> buttonLabels.copyText
+        CaptureToolbarAction.WORKSPACE -> buttonLabels.workspace
+        CaptureToolbarAction.COPY_IMAGE -> buttonLabels.copyImage
+        CaptureToolbarAction.SAVE_IMAGE -> buttonLabels.saveImage
+        CaptureToolbarAction.RECROP -> buttonLabels.recrop
+        CaptureToolbarAction.CANCEL -> buttonLabels.cancel
+    }
+
+    private companion object {
+        /** About 40% black. */
+        val DIM_COLOR = Color(0, 0, 0, 102)
+        const val CONFIRM_KEY = "ocrCapture_confirm"
+        /** The dashed selection border. */
+        val SELECTION_STROKE = BasicStroke(2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1f, floatArrayOf(4f, 4f), 0f)
+        val MORE_ACTIONS = listOf(
+            CaptureToolbarAction.COPY_IMAGE,
+            CaptureToolbarAction.SAVE_IMAGE,
+            CaptureToolbarAction.RECROP,
+        )
+        val ALWAYS_AVAILABLE = setOf(CaptureToolbarAction.RECROP, CaptureToolbarAction.CANCEL)
     }
 
     internal fun toolbarBounds(): Rectangle = Rectangle(buttonsPanel.bounds)

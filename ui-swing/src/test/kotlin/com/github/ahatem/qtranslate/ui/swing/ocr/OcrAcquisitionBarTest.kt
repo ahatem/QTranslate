@@ -1,6 +1,8 @@
 package com.github.ahatem.qtranslate.ui.swing.ocr
 
+import java.awt.Dimension
 import javax.swing.JMenuItem
+import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -30,6 +32,24 @@ class OcrAcquisitionBarTest {
             assertTrue(bar.open.isVisible)
             assertTrue(bar.paste.isVisible)
             assertEquals(listOf("Copy", "Save", "Settings"), bar.menu().components.filterIsInstance<JMenuItem>().map { it.text })
+        }
+    }
+
+    @Test
+    fun `trailing pickers give up width before capture is cut off`() {
+        SwingUtilities.invokeAndWait {
+            val labels = OcrAcquisitionBar.Labels("Capture", "Open", "Paste", "Copy", "Save", "Settings", "More")
+            val pickers = JPanel().apply { preferredSize = Dimension(300, 20) }
+            val bar = OcrAcquisitionBar(labels, {}, {}, {}, {}, {}, {}, trailing = pickers)
+
+            bar.updateForWidth(2000)
+            assertEquals(300, bar.trailingWidth, "with room to spare the pickers keep their width")
+            assertTrue(bar.paste.isVisible)
+
+            bar.updateForWidth(320)
+            assertFalse(bar.open.isVisible)
+            assertFalse(bar.paste.isVisible)
+            assertTrue(bar.trailingWidth < 300, "the pickers shrink once Open and Paste are in the overflow")
         }
     }
 }

@@ -9,6 +9,7 @@ import com.github.ahatem.qtranslate.core.settings.data.Size
 import com.github.ahatem.qtranslate.ui.swing.shared.widgets.LanguageComboBox
 import com.github.ahatem.qtranslate.ui.swing.main.selector.TranslatorPopupButton
 import com.github.ahatem.qtranslate.ui.swing.main.selector.TranslatorSelectorState
+import com.github.ahatem.qtranslate.ui.swing.main.selector.serviceSelectorStrings
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.IconManager
 import com.github.ahatem.qtranslate.ui.swing.shared.util.*
 import com.github.ahatem.qtranslate.ui.swing.shared.widgets.ComponentMover
@@ -320,8 +321,9 @@ class QuickTranslateDialog(
                 autoDetectedLanguage = state.detectedSourceLanguage,
                 isEnabled            = state.availableLanguages.isNotEmpty()
             )
-            // A target of Auto means nothing, so it is not offered on that side.
-            val targets = state.availableLanguages.filter { it != LanguageCode.AUTO }
+            // Auto is never a meaningful target; the pinned list comes from the state so this
+            // picker and the main window's agree about which targets are offered.
+            val targets = state.targetLanguages
             targetLanguageCombo.render(
                 availableLanguages   = targets,
                 selectedLanguage     = state.targetLanguage,
@@ -336,7 +338,8 @@ class QuickTranslateDialog(
             TranslatorSelectorState(
                 availableTranslators = state.translatorSelectorState.availableTranslators,
                 selectedTranslatorId = state.translatorSelectorState.selectedTranslatorId,
-                isLoading = state.isLoading
+                isLoading = state.isLoading,
+                strings = localizationManager.serviceSelectorStrings(),
             )
         )
 
@@ -395,7 +398,8 @@ class QuickTranslateDialog(
             selectorState = TranslatorSelectorState(
                 availableTranslators = state.translatorSelectorState.availableTranslators,
                 selectedTranslatorId = selectedId,
-                isLoading = state.isLoading
+                isLoading = state.isLoading,
+                strings = localizationManager.serviceSelectorStrings(),
             ),
             onCopy = { text -> text.copyToClipboard() },
             onListen = { onListen() },

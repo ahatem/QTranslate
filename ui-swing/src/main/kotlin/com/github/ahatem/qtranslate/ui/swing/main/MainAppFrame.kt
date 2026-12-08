@@ -2,7 +2,6 @@ package com.github.ahatem.qtranslate.ui.swing.main
 
 import com.formdev.flatlaf.FlatLaf
 import com.formdev.flatlaf.extras.components.FlatButton
-import com.formdev.flatlaf.util.FontUtils
 import com.formdev.flatlaf.util.UIScale
 import com.github.ahatem.qtranslate.api.core.Logger
 import com.github.ahatem.qtranslate.api.language.LanguageCode
@@ -11,6 +10,7 @@ import com.github.ahatem.qtranslate.api.plugin.NotificationType
 import com.github.ahatem.qtranslate.core.localization.LocalizationManager
 import com.github.ahatem.qtranslate.core.main.mvi.MainEvent
 import com.github.ahatem.qtranslate.core.main.mvi.MainIntent
+import com.github.ahatem.qtranslate.core.main.mvi.LookupTool
 import com.github.ahatem.qtranslate.core.main.mvi.MainState
 import com.github.ahatem.qtranslate.core.main.mvi.MainStore
 import com.github.ahatem.qtranslate.core.ocr.OcrExtractionUseCase
@@ -32,6 +32,7 @@ import com.github.ahatem.qtranslate.api.plugin.ServiceRole
 import com.github.ahatem.qtranslate.core.shared.notification.AppNotification
 import com.github.ahatem.qtranslate.core.shared.notification.NotificationBus
 import com.github.ahatem.qtranslate.core.shared.notification.NotificationCode
+import com.github.ahatem.qtranslate.core.workspace.lookup.AutoLookupCoordinator
 import com.github.ahatem.qtranslate.ui.swing.about.InfoDialog
 import com.github.ahatem.qtranslate.ui.swing.about.InfoDialogState
 import com.github.ahatem.qtranslate.ui.swing.dictionary.DictionaryDialog
@@ -54,9 +55,10 @@ import com.github.ahatem.qtranslate.ui.swing.main.input.PasteInjector
 import com.github.ahatem.qtranslate.ui.swing.main.input.QInputPasteInjector
 import com.github.ahatem.qtranslate.ui.swing.main.layout.DockRoomPlanner
 import com.github.ahatem.qtranslate.ui.swing.main.layout.LayoutManager
-import com.github.ahatem.qtranslate.ui.swing.main.lookup.AutoLookupCoordinator
 import com.github.ahatem.qtranslate.ui.swing.main.menus.*
+import com.github.ahatem.qtranslate.ui.swing.ocr.OcrProgressChip
 import com.github.ahatem.qtranslate.ui.swing.ocr.OcrWorkspaceDialog
+import com.github.ahatem.qtranslate.ui.swing.shared.util.connectedUsableScreenBounds
 import com.github.ahatem.qtranslate.ui.swing.quicktranslate.QuickTranslateDialog
 import com.github.ahatem.qtranslate.ui.swing.quicktranslate.LoadingIndicator
 import com.github.ahatem.qtranslate.ui.swing.quicktranslate.LoadingIndicatorState
@@ -65,6 +67,7 @@ import com.github.ahatem.qtranslate.ui.swing.settings.SettingsDialog
 import com.github.ahatem.qtranslate.ui.swing.settings.panels.DynamicPluginSettingsDialog
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.IconManager
 import com.github.ahatem.qtranslate.ui.swing.shared.theme.SystemThemeWatcher
+import com.github.ahatem.qtranslate.ui.swing.shared.theme.installInterfaceDefaults
 import com.github.ahatem.qtranslate.ui.swing.shared.theme.ThemeManager
 import com.github.ahatem.qtranslate.ui.swing.shared.util.*
 import com.github.ahatem.qtranslate.ui.swing.shared.widgets.SkipMarkedFocusPolicy
@@ -102,6 +105,8 @@ class MainAppFrame(
      * key. Optional so a frame can be built without a translator, which simply hides the action.
      */
     private val translateString: (suspend (String, LanguageCode) -> Result<String>)? = null,
+    /** Translates in the OCR Workspace, apart from the main window's translation and history. */
+    private val ocrTranslator: com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceTranslator? = null,
     /** The application's own secrets, for the proxy password on the Network settings page. */
     private val appSecrets: AppSecretStore? = null,
     /**
@@ -158,6 +163,7 @@ class MainAppFrame(
     }
 
     private var ocrWorkspaceDialog: OcrWorkspaceDialog? = null
+    private var ocrProgressChip: OcrProgressChip? = null
 
     /**
      * True while an OCR-capture restore is being applied. Restoring the frame's
@@ -285,11 +291,26 @@ class MainAppFrame(
         ocrServiceCatalog = ocrServiceCatalog,
         availableLanguages = { mainStore.state.value.availableLanguages },
         availableTranslatorIds = { mainStore.state.value.availableTranslatorIds },
+        translationCapabilities = { settingsTranslationCapabilities() },
         translateString = translateString,
         appSecrets = appSecrets,
         pauseGlobalHotkeys  = { globalKeyListener.setPaused(true) },
         resumeGlobalHotkeys = { globalKeyListener.setPaused(false) },
+        isTrayAvailable = { isTrayAvailable() },
+        onSettingsApplied = { config -> applyCommittedSettings(config) },
+        rememberedPage = { lastSettingsPage },
+        onPageVisited = { lastSettingsPage = it },
     )
+
+    /**
+     * The page Settings was last closed on, for this run of the application.
+     *
+     * Held by the frame rather than by the dialog, which is built fresh on every open and owns
+     * nothing that outlives it. Not written to the configuration file on purpose: "which page was
+     * I looking at" is not a setting, and persisting it would mean a config migration for a
+     * convenience the session already provides.
+     */
+    private var lastSettingsPage: String? = null
 
     private val mainContentView: MainContentView = MainContentView(
         iconManager = iconManager,
@@ -298,10 +319,11 @@ class MainAppFrame(
         dispatchSettings = { settingsStore.dispatch(it) },
         onOpenSnippingTool = { command -> openSnippingTool(command) },
         onOpenOcrSettings = { openSettingsDialog(openToOcr = true) },
+        onOpenOcrWorkspace = { start -> ensureOcrWorkspace()?.present(start) },
         onOpenDocumentTranslation = { file ->
             if (file != null) documentTranslationDialog.openWith(file) else documentTranslationDialog.open()
         },
-        onNotificationsClicked = { notificationPopover.show(mainContentView.statusBar) },
+        onNotificationsClicked = { notificationPopover.show(mainContentView.statusBar.notificationAnchor) },
         onConfigureService = { serviceId -> openPluginConfiguration(serviceId) },
         onOpenServiceSettings = {
             val dialog = createSettingsDialog()
@@ -321,6 +343,7 @@ class MainAppFrame(
         dispatch = { mainStore.dispatch(it) },
         isMainVisible = { isVisible },
         setDictionarySearchWord = { mainContentView.setDictionarySearchWord(it) },
+        uiContext = Dispatchers.Swing,
     )
 
     private val selectionTranslateButton = SelectionTranslateButton(
@@ -354,7 +377,9 @@ class MainAppFrame(
                     localizationManager = localizer,
                     settingsModel = model,
                     settingsInstance = instance,
-                    onSave = { values -> pluginManager.applySettingsFromMap(plugin.id, values) },
+                    onSave = { values, clearedSecrets ->
+                        pluginManager.applySettingsFromMap(plugin.id, values, clearedSecrets)
+                    },
                     onTestConnection = if (!canTest) null else { values ->
                         // Applied first so the test uses what is on screen, not what was saved
                         // last time — testing a key you have just typed is the whole point.
@@ -511,6 +536,13 @@ class MainAppFrame(
         onHide = { isVisible = false },
     )
 
+    private val presentation = MainWindowPresentation(
+        setVisible = { isVisible = it },
+        restoreNormalState = { state = NORMAL },
+        toFront = { toFront() },
+        focusInput = { mainContentView.requestFocusOnInput() },
+    )
+
     /**
      * Routes file drops to what the app does with them. The wiring that installs the same
      * routing on every surface stays with [setupDropTarget]; the decision lives here.
@@ -590,7 +622,9 @@ class MainAppFrame(
         iconManager = iconManager,
         localizer = localizer,
         scope = appScope,
-        defaultMessage = localizer.getString("main_window_status_bar.ready_message")
+        defaultMessage = localizer.getString("main_window_status_bar.ready_message"),
+        // While the bar is off, errors and warnings still reach the user through the popover.
+        isStatusBarHidden = { !settingsStore.state.value.workingConfiguration.windowLayout.showStatusBar }
     )
 
     init {
@@ -653,7 +687,7 @@ class MainAppFrame(
             observeStateAndEvents()
             // A login launch stays hidden in the tray: the window is never shown, not shown
             // and re-hidden, so nothing flashes and no taskbar entry appears (#226).
-            isVisible = !initiallyHidden
+            presentation.presentAtStartup(initiallyHidden)
 
             // applyOrientation must run AFTER switchLayout's invokeLater has fired.
             // switchLayout() queues an invokeLater internally — if we call
@@ -687,14 +721,7 @@ class MainAppFrame(
                             val theme = themeManager.findThemeById(config.themeId)
                             themeManager.applyTheme(theme)
 
-                            val scaledFont = config.scaledUiFont
-                            val defaultFont = FontUtils.getCompositeFont(
-                                scaledFont.name,
-                                Font.PLAIN,
-                                scaledFont.size
-                            )
-                            UIManager.put("defaultFont", defaultFont)
-                            UIManager.put("TitlePane.unifiedBackground", config.useUnifiedTitleBar)
+                            installInterfaceDefaults(config)
 
                             FlatLaf.updateUI()
                         } catch (e: Exception) {
@@ -829,15 +856,6 @@ class MainAppFrame(
                         is MainEvent.PasteTranslation -> if (event.translatedText.isNotBlank()) {
                             pasteTextToActiveApp(event.translatedText)
                         }
-                        is MainEvent.ShowUpdateDialog -> {
-                            showUpdateDialog(NotificationCode.UpdateAvailable(
-                                newVersion = event.newVersion,
-                                currentVersion = event.currentVersion,
-                                releaseNotes = event.releaseNotes,
-                                downloadUrl = event.downloadUrl,
-                                releaseUrl = event.releaseUrl
-                            ))
-                        }
                         is MainEvent.CopyToClipboard -> {
                             // Clipboard contention must not turn a successful translation into a failure.
                             runCatching {
@@ -853,11 +871,11 @@ class MainAppFrame(
                         is MainEvent.OpenOcrWorkspace -> {
                             openOcrWorkspace(
                                 image = event.image,
-                                autoTranslate = event.autoTranslate,
                                 initialText = event.initialText,
                                 initialRegions = event.initialRegions,
                                 initialLanguage = event.initialLanguage,
                                 ocrToken = event.ocrToken,
+                                initialError = event.initialError,
                             )
                         }
                         MainEvent.ShowMainWindow -> {
@@ -1016,16 +1034,14 @@ class MainAppFrame(
      */
     private fun renderMainState(mainState: MainState, settingsState: SettingsState) {
         try {
-            // Filter available languages by pinned list (Yan's request), for the
-            // main window and the quick translate popup alike.
-            val filteredState = mainState.withPinnedLanguages(
-                settingsState.workingConfiguration.pinnedLanguages
-            )
-            mainContentView.render(filteredState, settingsState)
+            // Pinned Languages is applied inside the views that own the pickers: it narrows the
+            // target picker only, so the main window and Quick Translate can narrow the target
+            // without also hiding source languages.
+            mainContentView.render(mainState, settingsState)
 
             if (mainState.isQuickTranslateDialogVisible || quickTranslateDialog.isVisible) {
                 val dialogState = buildQuickTranslateDialogState(
-                    filteredState,
+                    mainState,
                     settingsState.workingConfiguration,
                     localizer
                 )
@@ -1183,12 +1199,7 @@ class MainAppFrame(
      * through here so visibility, restore, and input focus stay consistent.
      * Focus lands in the input editor; text and state are left untouched.
      */
-    fun showAndFocus() {
-        isVisible = true
-        state = NORMAL
-        toFront()
-        mainContentView.requestFocusOnInput()
-    }
+    fun showAndFocus() = presentation.showAndFocus()
 
     /**
      * Opens or refreshes the single OCR Workspace. The dialog owns OCR work; closing it returns
@@ -1197,19 +1208,33 @@ class MainAppFrame(
      */
     private fun openOcrWorkspace(
         image: ImageData,
-        autoTranslate: Boolean,
         initialText: String? = null,
         initialRegions: List<com.github.ahatem.qtranslate.api.ocr.OCRTextRegion> = emptyList(),
         initialLanguage: LanguageCode? = null,
         ocrToken: Long? = null,
+        initialError: com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceError? = null,
     ) {
+        val dialog = ensureOcrWorkspace() ?: return
+        dialog.openImage(
+            image = image,
+            label = localizer.getString("ocr_workspace.captured_label"),
+            ocrToken = ocrToken,
+            initialText = initialText,
+            initialRegions = initialRegions,
+            initialLanguage = initialLanguage,
+            initialError = initialError,
+        )
+    }
+
+    /** The open OCR Workspace, created when there is none; null when OCR is unavailable. */
+    private fun ensureOcrWorkspace(): OcrWorkspaceDialog? {
         val extraction = ocrExtractionUseCase
         if (extraction == null) {
             logger.warn("OCR Workspace requested without an extraction use case")
-            return
+            return null
         }
         val existing = ocrWorkspaceDialog?.takeIf { !it.isWorkspaceClosed() }
-        val dialog = existing ?: run {
+        return existing ?: run {
             lateinit var created: OcrWorkspaceDialog
             created = OcrWorkspaceDialog(
                 owner = null,
@@ -1244,6 +1269,7 @@ class MainAppFrame(
                     // newer workspace reference.
                     if (ocrWorkspaceDialog === created) ocrWorkspaceDialog = null
                 },
+                translator = ocrTranslator,
             )
             created.applyComponentOrientation(
                 if (localizer.isRtl) ComponentOrientation.RIGHT_TO_LEFT
@@ -1252,15 +1278,36 @@ class MainAppFrame(
             ocrWorkspaceDialog = created
             created
         }
-        dialog.openImage(
-            image = image,
-            label = localizer.getString("ocr_workspace.captured_label"),
-            autoTranslate = autoTranslate,
-            ocrToken = ocrToken,
-            initialText = initialText,
-            initialRegions = initialRegions,
-            initialLanguage = initialLanguage,
+    }
+
+    /**
+     * Shows "Recognizing text..." beside the capture while an immediate workflow runs. The overlay
+     * has closed and the main window may be hidden, so without this the wait had nothing on
+     * screen. The chip appears only if recognition is still running after a moment, closes as
+     * soon as it ends, and its Cancel stops the workflow and puts the windows back.
+     */
+    private fun showOcrProgress(selectionOnScreen: java.awt.Rectangle, onCancelled: () -> Unit) {
+        ocrProgressChip?.dispose()
+        val chip = OcrProgressChip(
+            text = localizer.getString("ocr_workspace.recognizing"),
+            cancelLabel = localizer.getString("ocr_workspace.cancel"),
+            onCancel = {
+                mainStore.dispatch(MainIntent.CancelOcrWorkflow)
+                onCancelled()
+            },
         )
+        ocrProgressChip = chip
+        appScope.launch(Dispatchers.Swing) {
+            val finished = withTimeoutOrNull(OCR_PROGRESS_DELAY_MS) {
+                mainStore.state.first { !it.isOcrRecognizing }
+            }
+            if (finished == null && ocrProgressChip === chip) {
+                chip.showNear(selectionOnScreen, connectedUsableScreenBounds())
+                mainStore.state.first { !it.isOcrRecognizing }
+            }
+            if (ocrProgressChip === chip) ocrProgressChip = null
+            chip.dispose()
+        }
     }
 
     private fun copyImageToClipboard(image: ImageData) {
@@ -1337,6 +1384,11 @@ class MainAppFrame(
                         prior?.let { restorePriorCaptureState(it, workspaceToRestore) }
                     },
                     onCapturedImage = onCapturedImage,
+                    onRecognitionStarted = { selectionOnScreen ->
+                        showOcrProgress(selectionOnScreen) {
+                            prior?.let { restorePriorCaptureState(it, workspaceToRestore) }
+                        }
+                    },
                 )
             }
         }
@@ -1410,39 +1462,24 @@ class MainAppFrame(
             onCheckForUpdates = { mainStore.dispatch(MainIntent.CheckForUpdates) },
             onExitApplication = { dispose() },
             onChangeLayoutPreset = { layoutId ->
+                val pane = PaneLayout.fromPresetId(layoutId)
                 settingsStore.dispatch(
-                    SettingsIntent.ToggleSetting { it.copy(layoutPresetId = layoutId) }
+                    SettingsIntent.ToggleSetting { it.withWindowLayout(it.windowLayout.copy(panes = pane)) }
                 )
             },
             onOpenServicesSettings = { openSettingsDialog(openToServices = true) },
-            onToggleHistoryControls = { enabled ->
+            onToggleStatusBar = { shown ->
                 settingsStore.dispatch(
                     SettingsIntent.ToggleSetting {
-                        it.copy(toolbarVisibility = it.toolbarVisibility.copy(isHistoryBarVisible = enabled))
+                        it.withWindowLayout(it.windowLayout.copy(showStatusBar = shown))
                     }
                 )
             },
-            onToggleLanguageBar = { enabled ->
-                settingsStore.dispatch(
-                    SettingsIntent.ToggleSetting {
-                        it.copy(toolbarVisibility = it.toolbarVisibility.copy(isLanguageBarVisible = enabled))
-                    }
-                )
+            onChangeLayout = { layout ->
+                settingsStore.dispatch(SettingsIntent.ToggleSetting { it.withWindowLayout(layout) })
             },
-            onToggleServicesPanel = { enabled ->
-                settingsStore.dispatch(
-                    SettingsIntent.ToggleSetting {
-                        it.copy(toolbarVisibility = it.toolbarVisibility.copy(isServicesPanelVisible = enabled))
-                    }
-                )
-            },
-            onToggleStatusBar = { enabled ->
-                settingsStore.dispatch(
-                    SettingsIntent.ToggleSetting {
-                        it.copy(toolbarVisibility = it.toolbarVisibility.copy(isStatusBarVisible = enabled))
-                    }
-                )
-            }
+            onSaveLayoutProfile = { mainContentView.saveLayoutAsProfile() },
+            onManageLayouts = { openSettingsDialog(openToLayout = true) },
         )
 
         val strings = MenuStrings(
@@ -1472,10 +1509,14 @@ class MainAppFrame(
             layoutComparisonAvailable = currentConfig.isComparisonEligible(mainStore.state.value.availableTranslatorIds),
             layoutComparisonUnavailableHint = localizer.getString("settings_window.layout_comparison_unavailable"),
             layoutComparisonConfigureLabel = localizer.getString("settings_window.layout_comparison_configure"),
-            showHistoryControls = localizer.getString("main_window_main_menu.show_history_bar"),
-            showLanguageBar = localizer.getString("main_window_main_menu.show_language_bar"),
-            showServicesPanel = localizer.getString("main_window_main_menu.show_services_panel"),
-            showStatusBar = localizer.getString("main_window_main_menu.show_status_bar")
+            showStatusBar = localizer.getString("main_window_main_menu.show_status_bar"),
+            layoutMenu = LayoutMenuStrings(
+                region = localizer.regionMenuStrings(),
+                secondResult = localizer.secondResultMenuStrings(),
+                savedLayouts = localizer.getString("main_window_main_menu.layout_saved_layouts"),
+                saveProfile = localizer.getString("main_window_main_menu.region_save_profile"),
+                manageLayouts = localizer.getString("main_window_main_menu.layout_manage"),
+            ),
         )
 
         return MainMenuPopup(
@@ -1589,7 +1630,8 @@ class MainAppFrame(
                 when (
                     MinimizeButtonPolicy.decide(
                         settingsStore.state.value.originalConfiguration.minimizeButtonBehavior,
-                        isVisible
+                        isVisible,
+                        trayAvailable = isTrayAvailable()
                     )
                 ) {
                     MinimizeButtonAction.HIDE_TO_TRAY -> isVisible = false
@@ -1666,9 +1708,18 @@ class MainAppFrame(
      */
     private fun handleCloseButton() {
         applyCloseAction(
-            CloseButtonPolicy.decide(settingsStore.state.value.originalConfiguration.closeButtonBehavior)
+            CloseButtonPolicy.decide(
+                settingsStore.state.value.originalConfiguration.closeButtonBehavior,
+                trayAvailable = isTrayAvailable()
+            )
         )
     }
+
+    /**
+     * Whether hiding the window is recoverable: the tray icon is the only way back besides
+     * relaunching, so "available" means one is actually installed, not merely supported.
+     */
+    private fun isTrayAvailable(): Boolean = SystemTray.isSupported() && trayBinding.isInstalled
 
     /**
      * Applies one close decision. [CloseButtonAction.EXIT] disposes the frame, which fires
@@ -1677,6 +1728,10 @@ class MainAppFrame(
     private fun applyCloseAction(action: CloseButtonAction) {
         when (action) {
             CloseButtonAction.HIDE_TO_TRAY -> isVisible = false
+            // No tray to hide into: keep the window reachable on the taskbar instead of letting it
+            // vanish from every visible surface. The maximize bits are preserved so restoring it
+            // returns the window to the shape it had.
+            CloseButtonAction.MINIMIZE_TO_TASKBAR -> extendedState = extendedState or ICONIFIED
             CloseButtonAction.EXIT -> dispose()
             CloseButtonAction.ASK -> showCloseDialog()
         }
@@ -1701,6 +1756,13 @@ class MainAppFrame(
 
         val minimizeBtn = JButton(localizer.getString("close_dialog.minimize_to_tray")).apply {
             maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
+            // Hiding is only recoverable through the tray icon, so an unavailable tray makes this
+            // choice a vanishing act rather than a background action. It is offered greyed out with
+            // the reason rather than silently doing something else.
+            if (!isTrayAvailable()) {
+                isEnabled = false
+                toolTipText = localizer.getString("settings_window.tray_unavailable_hint")
+            }
             addActionListener {
                 result = CloseButtonBehavior.MINIMIZE_TO_TRAY
                 dialog.dispose()
@@ -1837,7 +1899,11 @@ class MainAppFrame(
     }
 
     /** Opens Settings with the correct orientation. Shared by the menu and the Ctrl+Comma binding. */
-    private fun openSettingsDialog(openToServices: Boolean = false, openToOcr: Boolean = false) {
+    private fun openSettingsDialog(
+        openToServices: Boolean = false,
+        openToOcr: Boolean = false,
+        openToLayout: Boolean = false,
+    ) {
         val dialog = createSettingsDialog()
         dialog.applyComponentOrientation(
             if (localizer.isRtl) ComponentOrientation.RIGHT_TO_LEFT
@@ -1845,7 +1911,47 @@ class MainAppFrame(
         )
         if (openToServices) dialog.showServicesPage()
         if (openToOcr) dialog.showOcrPage()
+        if (openToLayout) dialog.showLayoutPage()
         dialog.isVisible = true
+    }
+
+    /**
+     * Runs after Settings commits a change: the preferences that describe live window state take
+     * effect on the window that is already open, rather than on the next launch.
+     */
+    private fun applyCommittedSettings(config: Configuration) {
+        syncDictionaryPanel(config.showDictionaryPanel)
+    }
+
+    /**
+     * What the loaded, enabled services can actually do.
+     *
+     * The same source the runtime consults, so Settings offers Summarize and Rewrite only when a
+     * translation would find a service able to perform them.
+     */
+    private fun settingsTranslationCapabilities(): TranslationCapabilities {
+        val state = mainStore.state.value
+        return TranslationCapabilities(
+            summarizerAvailable = state.getAvailableServicesFor(ServiceRole.SUMMARIZER).isNotEmpty(),
+            rewriterAvailable = state.getAvailableServicesFor(ServiceRole.REWRITER).isNotEmpty(),
+        )
+    }
+
+    /**
+     * Opens or closes the lookup dock to match a committed "Show dictionary panel".
+     *
+     * That preference used to be read once, when the main store was constructed, so ticking it
+     * appeared to do nothing until the application was restarted. The dock still persists its own
+     * open state back into the same key, so both directions converge on one value.
+     */
+    private fun syncDictionaryPanel(shouldShow: Boolean) {
+        if (shouldShow == mainStore.state.value.isDictionaryPanelVisible) return
+        if (shouldShow) {
+            ensureRoomForLookupDock()
+            mainStore.dispatch(MainIntent.OpenLookupDock(LookupTool.DICTIONARY))
+        } else {
+            mainStore.dispatch(MainIntent.CloseLookupDock)
+        }
     }
 
     /**
@@ -2161,3 +2267,6 @@ internal fun showsLoadingIndicator(
     popupPending: Boolean,
     isReplacing: Boolean,
 ): Boolean = isReplacing || (isLoading && popupPending)
+
+/** How long recognition may run before the progress chip appears, so a fast result does not flash it. */
+private const val OCR_PROGRESS_DELAY_MS = 250L

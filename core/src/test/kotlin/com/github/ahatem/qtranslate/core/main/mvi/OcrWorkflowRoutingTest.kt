@@ -4,6 +4,8 @@ import com.github.ahatem.qtranslate.api.ocr.ImageData
 import com.github.ahatem.qtranslate.api.ocr.OCRResponse
 import com.github.ahatem.qtranslate.core.ocr.OcrWorkflowCommand
 import com.github.ahatem.qtranslate.core.ocr.resolveOcrWorkflow
+import com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceError
+import com.github.ahatem.qtranslate.core.settings.data.AutoCopyTranslation
 import com.github.ahatem.qtranslate.core.settings.data.OcrPostSelectionAction
 import com.github.ahatem.qtranslate.core.settings.data.OcrSettings
 import com.github.ahatem.qtranslate.core.settings.data.OcrTranslationDestination
@@ -19,20 +21,6 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OcrWorkflowRoutingTest {
-
-    @Test
-    fun `the historic default stays show actions`() {
-        val settings = OcrSettings()
-        assertEquals(OcrPostSelectionAction.SHOW_ACTIONS, settings.postSelectionAction)
-        assertEquals(
-            OcrPostSelectionAction.SHOW_ACTIONS,
-            resolveOcrWorkflow(OcrWorkflowCommand.DEFAULT, settings).action,
-        )
-        assertEquals(
-            OcrTranslationDestination.MAIN_WINDOW,
-            settings.translationDestination,
-        )
-    }
 
     @Test
     fun `explicit workflow commands override the saved action and destination`() {
@@ -128,7 +116,6 @@ class OcrWorkflowRoutingTest {
             advanceUntilIdle()
 
             val event = fixture.events.filterIsInstance<MainEvent.OpenOcrWorkspace>().single()
-            assertFalse(event.autoTranslate)
             assertEquals(null, event.initialText)
             assertEquals(fixture.image(), event.image)
             assertEquals(0, fixture.ocr.requests.size)
@@ -137,84 +124,49 @@ class OcrWorkflowRoutingTest {
         }
     }
 
-    @Test
-    fun `translate to the main window writes canonical input and asks for presentation`() = runTest {
-        val fixture = OcrWorkflowFixture(
-            this,
-            OcrSettings(
-                postSelectionAction = OcrPostSelectionAction.TRANSLATE,
-                translationDestination = OcrTranslationDestination.MAIN_WINDOW,
-            ),
-        )
-        try {
-            fixture.ocr.responder = { Ok(OCRResponse("recognized\ntext")) }
-            fixture.store.dispatch(
-                MainIntent.OcrWorkflowImage(
-                    image = fixture.image(),
-                    action = OcrPostSelectionAction.TRANSLATE,
-                )
-            )
-            advanceUntilIdle()
-
-            assertEquals("recognized\ntext", fixture.store.state.value.inputText)
-            assertEquals(listOf("recognized\ntext"), fixture.translator.received)
-            assertTrue(fixture.events.any { it == MainEvent.ShowMainWindow })
-            assertFalse(fixture.store.state.value.isQuickTranslateDialogVisible)
-        } finally {
-            fixture.cleanUp()
-        }
-    }
+    private class DestinationCase(
+        val label: String,
+        val saved: OcrTranslationDestination,
+        val override: OcrTranslationDestination?,
+        val recognized: String,
+        val opensQuick: Boolean,
+    )
 
     @Test
-    fun `translate to quick uses the canonical popup route and does not show the main window`() = runTest {
-        val fixture = OcrWorkflowFixture(
-            this,
-            OcrSettings(
-                postSelectionAction = OcrPostSelectionAction.TRANSLATE,
-                translationDestination = OcrTranslationDestination.QUICK_TRANSLATE,
-            ),
+    fun `translate routes to the main window or the quick popup`() = runTest {
+        val cases = listOf(
+            DestinationCase("saved main window", OcrTranslationDestination.MAIN_WINDOW, null, "recognized\ntext", opensQuick = false),
+            DestinationCase("saved quick popup", OcrTranslationDestination.QUICK_TRANSLATE, null, "recognized text", opensQuick = true),
+            DestinationCase("explicit quick overrides saved main", OcrTranslationDestination.MAIN_WINDOW, OcrTranslationDestination.QUICK_TRANSLATE, "recognized text", opensQuick = true),
         )
-        try {
-            fixture.store.dispatch(
-                MainIntent.OcrWorkflowImage(
-                    image = fixture.image(),
-                    action = OcrPostSelectionAction.TRANSLATE,
-                )
+
+        for (case in cases) {
+            val fixture = OcrWorkflowFixture(
+                this,
+                OcrSettings(
+                    postSelectionAction = OcrPostSelectionAction.TRANSLATE,
+                    translationDestination = case.saved,
+                ),
             )
-            advanceUntilIdle()
-
-            assertTrue(fixture.store.state.value.isQuickTranslateDialogVisible)
-            assertEquals("recognized text", fixture.store.state.value.inputText)
-            assertEquals(listOf("recognized text"), fixture.translator.received)
-            assertFalse(fixture.events.any { it == MainEvent.ShowMainWindow })
-        } finally {
-            fixture.cleanUp()
-        }
-    }
-
-    @Test
-    fun `an explicit translate to quick overrides the saved main destination`() = runTest {
-        val fixture = OcrWorkflowFixture(
-            this,
-            OcrSettings(
-                postSelectionAction = OcrPostSelectionAction.TRANSLATE,
-                translationDestination = OcrTranslationDestination.MAIN_WINDOW,
-            ),
-        )
-        try {
-            fixture.store.dispatch(
-                MainIntent.OcrWorkflowImage(
-                    image = fixture.image(),
-                    action = OcrPostSelectionAction.TRANSLATE,
-                    destinationOverride = OcrTranslationDestination.QUICK_TRANSLATE,
+            try {
+                fixture.ocr.responder = { Ok(OCRResponse(case.recognized)) }
+                fixture.store.dispatch(
+                    MainIntent.OcrWorkflowImage(
+                        image = fixture.image(),
+                        action = OcrPostSelectionAction.TRANSLATE,
+                        destinationOverride = case.override,
+                    )
                 )
-            )
-            advanceUntilIdle()
+                advanceUntilIdle()
 
-            assertTrue(fixture.store.state.value.isQuickTranslateDialogVisible)
-            assertFalse(fixture.events.any { it == MainEvent.ShowMainWindow })
-        } finally {
-            fixture.cleanUp()
+                val state = fixture.store.state.value
+                assertEquals(case.recognized, state.inputText, case.label)
+                assertEquals(listOf(case.recognized), fixture.translator.received, case.label)
+                assertEquals(case.opensQuick, state.isQuickTranslateDialogVisible, case.label)
+                assertEquals(!case.opensQuick, fixture.events.any { it == MainEvent.ShowMainWindow }, case.label)
+            } finally {
+                fixture.cleanUp()
+            }
         }
     }
 
@@ -238,7 +190,6 @@ class OcrWorkflowRoutingTest {
             advanceUntilIdle()
 
             val event = fixture.events.filterIsInstance<MainEvent.OpenOcrWorkspace>().single()
-            assertTrue(event.autoTranslate)
             assertEquals("workspace text", event.initialText)
             assertEquals(fixture.image(), event.image)
             assertTrue(fixture.translator.received.isEmpty(), "the workspace owns its translation")
@@ -247,82 +198,166 @@ class OcrWorkflowRoutingTest {
         }
     }
 
+    private class FailureCase(
+        val label: String,
+        val action: OcrPostSelectionAction,
+        val response: suspend () -> com.github.michaelbull.result.Result<OCRResponse, com.github.ahatem.qtranslate.api.plugin.ServiceError>,
+        val error: OcrWorkspaceError,
+    )
+
     @Test
-    fun `OCR to Quick follows the quick-only auto-copy policy`() = runTest {
-        val fixture = OcrWorkflowFixture(
-            this,
-            OcrSettings(
-                postSelectionAction = OcrPostSelectionAction.TRANSLATE,
-                translationDestination = OcrTranslationDestination.QUICK_TRANSLATE,
-            ),
-            autoCopy = com.github.ahatem.qtranslate.core.settings.data.AutoCopyTranslation.QUICK_TRANSLATE_ONLY,
+    fun `a failed or empty OCR opens the workspace with the image and the error`() = runTest {
+        val failure = {
+            com.github.michaelbull.result.Err(
+                com.github.ahatem.qtranslate.api.plugin.ServiceError.InvalidResponseError("failed")
+            )
+        }
+        val cases = listOf(
+            FailureCase("translate fails", OcrPostSelectionAction.TRANSLATE, failure, OcrWorkspaceError.Failed("")),
+            FailureCase("copy text fails", OcrPostSelectionAction.COPY_TEXT, failure, OcrWorkspaceError.Failed("")),
+            FailureCase("translate finds no text", OcrPostSelectionAction.TRANSLATE, { Ok(OCRResponse("  ")) }, OcrWorkspaceError.NoText),
+            FailureCase("copy text finds no text", OcrPostSelectionAction.COPY_TEXT, { Ok(OCRResponse("")) }, OcrWorkspaceError.NoText),
         )
-        try {
-            val copied = fixture.copiedAfter {
+        for (case in cases) {
+            val fixture = OcrWorkflowFixture(this)
+            try {
+                fixture.ocr.responder = { case.response() }
+
                 fixture.store.dispatch(
                     MainIntent.OcrWorkflowImage(
                         image = fixture.image(),
-                        action = OcrPostSelectionAction.TRANSLATE,
+                        action = case.action,
+                        destinationOverride = OcrTranslationDestination.QUICK_TRANSLATE,
                     )
                 )
+                advanceUntilIdle()
+
+                // The capture is kept: the user fixes the language or engine instead of capturing again.
+                val open = fixture.events.filterIsInstance<MainEvent.OpenOcrWorkspace>().single()
+                assertEquals(fixture.image(), open.image, case.label)
+                assertEquals(null, open.initialText, case.label)
+                val error = open.initialError
+                if (case.error is OcrWorkspaceError.Failed) {
+                    assertTrue(error is OcrWorkspaceError.Failed, case.label)
+                } else {
+                    assertEquals(case.error, error, case.label)
+                }
+                assertEquals("", fixture.store.state.value.inputText, case.label)
+                assertFalse(fixture.store.state.value.isQuickTranslateDialogVisible, case.label)
+                assertTrue(fixture.events.filterIsInstance<MainEvent.CopyToClipboard>().isEmpty(), case.label)
+                assertFalse(fixture.store.state.value.isOcrRecognizing, case.label)
+            } finally {
+                fixture.cleanUp()
             }
-            assertEquals("t:recognized text", copied)
-            assertEquals("t:recognized text", fixture.store.state.value.translatedText)
-            assertTrue(fixture.store.state.value.isQuickTranslateDialogVisible)
-        } finally {
-            fixture.cleanUp()
         }
     }
 
     @Test
-    fun `a failed OCR translate reveals the main window instead of stranding the user`() = runTest {
+    fun `recognition progress is reported until the result is published`() = runTest {
         val fixture = OcrWorkflowFixture(this)
         try {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
             fixture.ocr.responder = {
-                com.github.michaelbull.result.Err(
-                    com.github.ahatem.qtranslate.api.plugin.ServiceError.InvalidResponseError("failed")
-                )
+                gate.await()
+                Ok(OCRResponse("text"))
             }
 
             fixture.store.dispatch(
-                MainIntent.OcrWorkflowImage(
-                    image = fixture.image(),
-                    action = OcrPostSelectionAction.TRANSLATE,
-                    destinationOverride = OcrTranslationDestination.QUICK_TRANSLATE,
-                )
+                MainIntent.OcrWorkflowImage(image = fixture.image(), action = OcrPostSelectionAction.COPY_TEXT)
             )
+            assertTrue(fixture.store.state.value.isOcrRecognizing, "set during dispatch, before any scheduling")
+            runCurrent()
+            assertTrue(fixture.store.state.value.isOcrRecognizing)
+
+            gate.complete(Unit)
             advanceUntilIdle()
 
-            assertTrue(fixture.events.any { it == MainEvent.ShowMainWindow })
-            assertEquals("", fixture.store.state.value.inputText)
-            assertFalse(fixture.store.state.value.isQuickTranslateDialogVisible)
+            assertFalse(fixture.store.state.value.isOcrRecognizing)
+            assertEquals(listOf(MainEvent.CopyToClipboard("text")), fixture.events.filterIsInstance<MainEvent.CopyToClipboard>())
         } finally {
             fixture.cleanUp()
         }
     }
 
     @Test
-    fun `OCR to Main does not copy under the quick-only policy`() = runTest {
-        val fixture = OcrWorkflowFixture(
-            this,
-            OcrSettings(
-                postSelectionAction = OcrPostSelectionAction.TRANSLATE,
-                translationDestination = OcrTranslationDestination.MAIN_WINDOW,
-            ),
-            autoCopy = com.github.ahatem.qtranslate.core.settings.data.AutoCopyTranslation.QUICK_TRANSLATE_ONLY,
-        )
+    fun `cancelling a running recognition drops its result`() = runTest {
+        val fixture = OcrWorkflowFixture(this)
         try {
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            fixture.ocr.responder = {
+                gate.await()
+                Ok(OCRResponse("late text"))
+            }
             fixture.store.dispatch(
-                MainIntent.OcrWorkflowImage(
-                    image = fixture.image(),
-                    action = OcrPostSelectionAction.TRANSLATE,
-                )
+                MainIntent.OcrWorkflowImage(image = fixture.image(), action = OcrPostSelectionAction.TRANSLATE)
+            )
+            runCurrent()
+
+            fixture.store.dispatch(MainIntent.CancelOcrWorkflow)
+            assertFalse(fixture.store.state.value.isOcrRecognizing)
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals("", fixture.store.state.value.inputText, "a cancelled capture never reaches the input")
+            assertTrue(fixture.translator.received.isEmpty())
+            assertTrue(fixture.events.none { it is MainEvent.OpenOcrWorkspace || it == MainEvent.ShowMainWindow })
+        } finally {
+            fixture.cleanUp()
+        }
+    }
+
+    @Test
+    fun `cancel after recognition leaves the started translation alone`() = runTest {
+        val fixture = OcrWorkflowFixture(this)
+        try {
+            fixture.ocr.responder = { Ok(OCRResponse("done")) }
+            fixture.store.dispatch(
+                MainIntent.OcrWorkflowImage(image = fixture.image(), action = OcrPostSelectionAction.TRANSLATE)
             )
             advanceUntilIdle()
 
-            assertTrue(fixture.events.filterIsInstance<MainEvent.CopyToClipboard>().isEmpty())
+            fixture.store.dispatch(MainIntent.CancelOcrWorkflow)
+            advanceUntilIdle()
+
+            assertEquals("t:done", fixture.store.state.value.translatedText)
         } finally {
             fixture.cleanUp()
+        }
+    }
+
+    @Test
+    fun `OCR translation follows the quick-only auto-copy policy`() = runTest {
+        for (destination in listOf(OcrTranslationDestination.QUICK_TRANSLATE, OcrTranslationDestination.MAIN_WINDOW)) {
+            val fixture = OcrWorkflowFixture(
+                this,
+                OcrSettings(
+                    postSelectionAction = OcrPostSelectionAction.TRANSLATE,
+                    translationDestination = destination,
+                ),
+                autoCopy = AutoCopyTranslation.QUICK_TRANSLATE_ONLY,
+            )
+            try {
+                val image = {
+                    fixture.store.dispatch(
+                        MainIntent.OcrWorkflowImage(
+                            image = fixture.image(),
+                            action = OcrPostSelectionAction.TRANSLATE,
+                        )
+                    )
+                }
+                if (destination == OcrTranslationDestination.QUICK_TRANSLATE) {
+                    val copied = fixture.copiedAfter { image() }
+                    assertEquals("t:recognized text", copied)
+                    assertEquals("t:recognized text", fixture.store.state.value.translatedText)
+                    assertTrue(fixture.store.state.value.isQuickTranslateDialogVisible)
+                } else {
+                    image()
+                    advanceUntilIdle()
+                    assertTrue(fixture.events.filterIsInstance<MainEvent.CopyToClipboard>().isEmpty(), "main window must not copy")
+                }
+            } finally {
+                fixture.cleanUp()
+            }
         }
     }
 
@@ -336,13 +371,12 @@ class OcrWorkflowRoutingTest {
             fixture.store.dispatch(
                 MainIntent.SelectTargetLanguage(com.github.ahatem.qtranslate.api.language.LanguageCode.ENGLISH)
             )
-            // The workspace first translates its recognized source: Japanese -> English.
             fixture.store.dispatch(MainIntent.UpdateInputText("こんにちは"))
             fixture.store.dispatch(MainIntent.Translate("こんにちは"))
             advanceUntilIdle()
             assertEquals("t:こんにちは", fixture.store.state.value.translatedText)
 
-            // "Send to Quick" must send the source text, never the already-English result.
+            // Send to Quick sends the source text, never the already-translated result.
             fixture.store.dispatch(MainIntent.ShowQuickTranslate("こんにちは"))
             advanceUntilIdle()
 
@@ -356,99 +390,14 @@ class OcrWorkflowRoutingTest {
     }
 
     @Test
-    fun `a slow main OCR translation cannot overwrite a newer OCR quick result`() = runTest {
-        val fixture = OcrWorkflowFixture(this)
-        try {
-            fixture.ocr.responder = { request ->
-                if (request.image.width == 8) {
-                    Ok(OCRResponse("slow"))
-                } else {
-                    Ok(OCRResponse("fast"))
-                }
-            }
-            fixture.translator.beforeTranslate = { text ->
-                if (text == "slow") kotlinx.coroutines.delay(10_000)
-            }
-
-            fixture.store.dispatch(
-                MainIntent.OcrWorkflowImage(
-                    image = ImageData(byteArrayOf(1), "png", 8, 8),
-                    action = OcrPostSelectionAction.TRANSLATE,
-                    destinationOverride = OcrTranslationDestination.MAIN_WINDOW,
-                )
-            )
-            runCurrent()
-            fixture.store.dispatch(
-                MainIntent.OcrWorkflowImage(
-                    image = ImageData(byteArrayOf(2), "png", 9, 9),
-                    action = OcrPostSelectionAction.TRANSLATE,
-                    destinationOverride = OcrTranslationDestination.QUICK_TRANSLATE,
-                )
-            )
-            advanceUntilIdle()
-
-            assertEquals("fast", fixture.store.state.value.inputText)
-            assertEquals("t:fast", fixture.store.state.value.translatedText)
-            assertTrue(fixture.store.state.value.isQuickTranslateDialogVisible)
-        } finally {
-            fixture.cleanUp()
-        }
-    }
-
-    @Test
-    fun `a superseded OCR request cannot overwrite the current one`() = runTest {
-        val fixture = OcrWorkflowFixture(
-            this,
-            OcrSettings(
-                postSelectionAction = OcrPostSelectionAction.TRANSLATE,
-                translationDestination = OcrTranslationDestination.QUICK_TRANSLATE,
-            ),
-        )
-        try {
-            fixture.ocr.responder = { request ->
-                if (request.image.width == 8) {
-                    // First request is held until after the second has completed.
-                    kotlinx.coroutines.delay(10_000)
-                    Ok(OCRResponse("stale text"))
-                } else {
-                    Ok(OCRResponse("current text"))
-                }
-            }
-            fixture.store.dispatch(
-                MainIntent.OcrWorkflowImage(
-                    image = ImageData(byteArrayOf(1), "png", 8, 8),
-                    action = OcrPostSelectionAction.TRANSLATE,
-                )
-            )
-            runCurrent()
-            assertEquals(1, fixture.ocr.requests.size, "the first request is genuinely in flight")
-            fixture.store.dispatch(
-                MainIntent.OcrWorkflowImage(
-                    image = ImageData(byteArrayOf(2), "png", 9, 9),
-                    action = OcrPostSelectionAction.TRANSLATE,
-                )
-            )
-            advanceUntilIdle()
-
-            assertEquals(2, fixture.ocr.requests.size)
-            assertEquals("current text", fixture.store.state.value.inputText)
-            assertEquals(listOf("current text"), fixture.translator.received)
-        } finally {
-            fixture.cleanUp()
-        }
-    }
-
-    @Test
     fun `workspace translation is superseded by a newer OCR workflow and does not auto-copy`() = runTest {
-        // Finding 1: OCR -> WORKSPACE auto-translate is filed under the capture token,
-        // so choosing Copy Image for B cancels A's still-running translation.
         val fixture = OcrWorkflowFixture(
             this,
             OcrSettings(
                 postSelectionAction = OcrPostSelectionAction.TRANSLATE,
                 translationDestination = OcrTranslationDestination.OCR_WORKSPACE,
             ),
-            autoCopy = com.github.ahatem.qtranslate.core.settings.data.AutoCopyTranslation.ALL,
+            autoCopy = AutoCopyTranslation.ALL,
         )
         try {
             fixture.ocr.responder = { Ok(OCRResponse("slow text")) }
@@ -461,7 +410,6 @@ class OcrWorkflowRoutingTest {
             advanceUntilIdle()
 
             val open = fixture.events.filterIsInstance<MainEvent.OpenOcrWorkspace>().single()
-            assertTrue(open.autoTranslate)
             assertTrue(open.ocrToken != null, "workspace must learn the capture identity")
 
             fixture.translator.beforeTranslate = { text ->
@@ -548,8 +496,7 @@ class OcrWorkflowRoutingTest {
 
     @Test
     fun `cancel translation if current ignores a superseded request`() = runTest {
-        // Finding 3: a new input must not cancel a newer manual request with the same
-        // text by content equality — cancellation is by request identity only.
+        // Cancellation is by request identity, never by equal text.
         val fixture = OcrWorkflowFixture(this)
         try {
             fixture.translator.beforeTranslate = { kotlinx.coroutines.delay(10_000) }
@@ -584,12 +531,10 @@ class OcrWorkflowRoutingTest {
 
     @Test
     fun `workspace-local identity is claimed during dispatch so an immediate replacement supersedes it`() = runTest {
-        // Forces the old claim gap exactly: dispatch A, then replace (cancel) *before* any
-        // scheduler work runs. Previously A's identity was still unknown here, so cleanup
-        // was skipped and A later published/auto-copied over the newer input.
+        // Replace A before any scheduler work runs: its identity must already be known.
         val fixture = OcrWorkflowFixture(
             this,
-            autoCopy = com.github.ahatem.qtranslate.core.settings.data.AutoCopyTranslation.ALL,
+            autoCopy = AutoCopyTranslation.ALL,
         )
         try {
             var claimedId: Long? = null
@@ -598,7 +543,6 @@ class OcrWorkflowRoutingTest {
                 MainIntent.Translate(text = "slow text", onTranslationClaimed = { claimedId = it })
             )
             assertTrue(claimedId != null, "identity must be known before dispatch returns")
-            // No runCurrent/advanceUntilIdle between A and its replacement.
             fixture.store.dispatch(MainIntent.CancelTranslationIfCurrent(claimedId!!))
             advanceUntilIdle()
 

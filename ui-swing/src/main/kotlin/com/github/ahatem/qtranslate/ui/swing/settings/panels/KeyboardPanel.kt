@@ -7,6 +7,7 @@ import com.github.ahatem.qtranslate.core.settings.data.HotkeyAction
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyBinding
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyConflict
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyConflictDetector
+import com.github.ahatem.qtranslate.core.settings.data.HotkeyDraftOperations
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyPresetKind
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyPresets
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyScope
@@ -16,6 +17,7 @@ import com.github.ahatem.qtranslate.ui.swing.main.MainGlobalKeyListener
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.IconSet
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.Icons
 import com.github.ahatem.qtranslate.ui.swing.shared.util.formatChord
+import com.github.ahatem.qtranslate.ui.swing.shared.util.withAlpha
 import java.awt.*
 import java.awt.image.BufferedImage
 import java.util.Locale
@@ -241,6 +243,13 @@ class KeyboardPanel(
      * which needs a display. Left null, the recorder dialog does the recording.
      */
     private val recorder: ((HotkeyAction, HotkeyBinding?) -> HotkeyBinding?)? = null,
+    /**
+     * Asks the user to confirm replacing hand-made bindings.
+     *
+     * Tests substitute this so the paths that confirm can be driven without a modal dialog,
+     * which needs a display and would block the event thread.
+     */
+    private val confirm: ((title: String, message: String) -> Boolean)? = null,
 ) : SettingsPanel() {
 
     private lateinit var enableCheck: JCheckBox
@@ -290,9 +299,8 @@ class KeyboardPanel(
      * Every action listed here gets a row, and therefore can be rebound from this panel.
      * This is the registry's editable set ([CommandRegistry.editableActions]) rather than a
      * hand-maintained list, so a new [HotkeyAction] that ships without a [CommandSpec] fails
-     * the core registry completeness test instead of silently having no row — the window-local
-     * group added in #159 was bound, migrated and localized, but never listed, so it ran on its
-     * defaults while being unconfigurable.
+     * the core registry completeness test instead of silently having no row, which would leave
+     * the action bound but unconfigurable.
      *
      * SHOW_MAIN_WINDOW is deliberately excluded from the editable set: it has its own row
      * above the table with Edit/Clear buttons and the Double Ctrl option, so a second row for
@@ -330,9 +338,9 @@ class KeyboardPanel(
         /**
          * How many rows the list shows at once.
          *
-         * The list used to be sized to its whole contents, so the panel grew to forty-odd rows
-         * and the page around it scrolled instead. A viewport of about a dozen rows keeps the
-         * list the tallest thing on the page while leaving the page itself scrollable.
+         * Sizing the list to its whole contents would grow the panel to forty-odd rows and make
+         * the page around it scroll instead. A viewport of about a dozen rows keeps the list the
+         * tallest thing on the page while leaving the page itself scrollable.
          */
         const val LIST_VISIBLE_ROWS = 11
 
@@ -367,6 +375,8 @@ class KeyboardPanel(
         const val CHIP_PADDING_X = 9
         const val CHIP_GAP = 4
         const val TABLE_PREFERRED_WIDTH = 580
+        /** The narrowest the command list may be drawn before the page stops shrinking it. */
+        const val MIN_LIST_WIDTH = 360
         /** Marks a row that takes part in a conflict without relying on colour alone. */
         const val CONFLICT_GLYPH = "⚠ "
     }
@@ -417,6 +427,9 @@ class KeyboardPanel(
                 applyDraft(store) { it.copy(isGlobalHotkeysEnabled = enabled) }
             }
         )
+        // "Global" reads like "all": a user who turns it off to stop shortcuts firing in other
+        // applications would otherwise believe the shortcuts inside QTranslate are gone too.
+        addHint(localizationManager.getString("settings_hotkeys.global_scope_hint"))
 
         addSeparator(localizationManager.getString("settings_hotkeys.show_main_group"))
 
@@ -454,17 +467,40 @@ class KeyboardPanel(
                 )
             }
             addActionListener {
-                if (!isUpdatingFromState) {
-                    val preset = selectedItem as? HotkeyPresetKind ?: return@addActionListener
-                    applyDraft(store) { HotkeyDraftOperations.replacePreset(it, preset) }
+                if (isUpdatingFromState) return@addActionListener
+                val preset = selectedItem as? HotkeyPresetKind ?: return@addActionListener
+                val current = store.state.value.workingConfiguration
+                val target = HotkeyDraftOperations.replacePreset(current, preset)
+                // Nothing to overwrite when the group already is that preset.
+                if (target.hotkeys == current.hotkeys) return@addActionListener
+
+                // A preset replaces whatever is there, including bindings the user made by hand.
+                // Asking first is the difference between applying a preset and losing an evening.
+                if (!ask(
+                        titleKey = "settings_hotkeys.preset_overwrite_title",
+                        messageKey = "settings_hotkeys.preset_overwrite_confirmation",
+                    )
+                ) {
+                    // The picker must keep showing the scheme the bindings still are: a named
+                    // preset, or no selection at all when they are custom.
+                    withoutTrigger {
+                        val currentPreset = HotkeyPresets.identify(current.hotkeys)
+                        if (currentPreset == HotkeyPresetKind.CUSTOM) selectedIndex = -1
+                        else selectedItem = currentPreset
+                    }
+                    return@addActionListener
                 }
+                applyDraft(store) { HotkeyDraftOperations.replacePreset(it, preset) }
             }
         }
         addRow(localizationManager.getString("settings_hotkeys.preset_label"), presetCombo)
+        // The preset is a translation-scheme choice, not a whole-scheme reset. Saying which group
+        // it covers is what keeps the rows beneath it from looking like they follow it.
+        addHint(localizationManager.getString("settings_hotkeys.preset_scope_hint"))
 
-        // Custom is a *description* of the current bindings, not an action. It used to be a
-        // selectable entry, and picking it cleared every shortcut in the panel; now it is only
-        // ever reported here, beside the two presets that can actually be applied.
+        // Custom is a *description* of the current bindings, not an action. It is only ever
+        // reported here, beside the two presets that can actually be applied, and is not
+        // selectable.
         presetStatus = JLabel("").apply {
             isOpaque = false
             foreground = UIManager.getColor("Label.disabledForeground")
@@ -640,7 +676,7 @@ class KeyboardPanel(
         resetButton.addActionListener { onResetAll() }
 
         // The controls that act on the list sit above it, in one line with the filter: they are
-        // read before the rows are, and they no longer move when the rows scroll.
+        // read before the rows are, and they do not move when the rows scroll.
         gb.nextRow().spanLine().weightX(1.0).fill(GridBagConstraints.HORIZONTAL)
             .insets(UIScale.scale(2), 0, UIScale.scale(4), 0)
             .add(buildToolbar())
@@ -652,12 +688,15 @@ class KeyboardPanel(
             verticalScrollBar.unitIncrement = UIScale.scale(ROW_HEIGHT)
             viewport.background = table.background
             // A viewport of a fixed number of rows, not the height of the whole list: the list
-            // scrolls its own contents, so adding a command no longer makes the page taller.
+            // scrolls its own contents, so adding a command does not make the page taller.
             preferredSize = Dimension(
                 UIScale.scale(TABLE_PREFERRED_WIDTH),
                 UIScale.scale(ROW_HEIGHT) * LIST_VISIBLE_ROWS +
                     table.tableHeader.preferredSize.height + UIScale.scale(2)
             )
+            // A page narrower than its rows is laid out from minimum sizes, and a scroll pane's
+            // minimum is a few pixels: the list kept its height only while the page was wide.
+            minimumSize = Dimension(UIScale.scale(MIN_LIST_WIDTH), preferredSize.height)
         }
         installWheelForwarding(listScroll)
 
@@ -713,19 +752,21 @@ class KeyboardPanel(
      * The line above the list: what it shows on the leading edge, what acts on the selection on
      * the trailing one.
      *
-     * The filter and the three buttons used to sit on separate rows on opposite sides of a
-     * forty-row list, so which commands were showing and what could be done to the selected one
-     * were a scroll apart. They answer two halves of the same question and belong on one line.
+     * The filter and the three buttons answer two halves of the same question, which commands
+     * are showing and what can be done to the selected one, so they belong on one line rather
+     * than on opposite sides of a forty-row list. When the page is too narrow for that line, the
+     * actions move under the filter instead of being cut off ([EdgesOrStackedLayout]).
      */
-    private fun buildToolbar(): JPanel = JPanel(BorderLayout(UIScale.scale(8), 0)).apply {
+    private fun buildToolbar(): JPanel = JPanel(
+        EdgesOrStackedLayout(UIScale.scale(8), UIScale.scale(4))
+    ).apply {
         isOpaque = false
         add(
             JPanel(FlowLayout(FlowLayout.LEADING, UIScale.scale(6), 0)).apply {
                 isOpaque = false
                 add(JLabel(localizationManager.getString("settings_hotkeys.filter_label")))
                 add(buildFilterRow())
-            },
-            BorderLayout.LINE_START
+            }
         )
         add(
             JPanel(FlowLayout(FlowLayout.TRAILING, UIScale.scale(4), 0)).apply {
@@ -733,8 +774,7 @@ class KeyboardPanel(
                 add(editButton)
                 add(clearButton)
                 add(resetButton)
-            },
-            BorderLayout.LINE_END
+            }
         )
     }
 
@@ -767,12 +807,13 @@ class KeyboardPanel(
         }
 
         add(detailsTitle, BorderLayout.NORTH)
+        // Stretched across the page and aligned to the leading edge by the labels themselves, so
+        // the wrapped text starts on the right in a right-to-left interface.
         add(
-            JPanel().apply {
+            JPanel(BorderLayout(0, UIScale.scale(2))).apply {
                 isOpaque = false
-                layout = BoxLayout(this, BoxLayout.Y_AXIS)
-                add(detailsBody)
-                add(detailsRequirement)
+                add(detailsBody, BorderLayout.NORTH)
+                add(detailsRequirement, BorderLayout.CENTER)
             },
             BorderLayout.CENTER
         )
@@ -974,15 +1015,26 @@ class KeyboardPanel(
     }
 
     private fun onResetAll() {
-        val confirmed = JOptionPane.showConfirmDialog(
-            this,
-            localizationManager.getString("settings_hotkeys.reset_confirmation"),
-            localizationManager.getString("settings_hotkeys.reset_title"),
-            JOptionPane.YES_NO_OPTION,
-            JOptionPane.WARNING_MESSAGE
+        if (!ask(
+                titleKey = "settings_hotkeys.reset_title",
+                messageKey = "settings_hotkeys.reset_confirmation",
+            )
+        ) return
+        // Every group the table shows, not just the legacy rows: a button that says "all" and
+        // leaves OCR and writing shortcuts untouched is the defect, not the fix.
+        applyDraft(store) { HotkeyDraftOperations.resetAllBindings(it) }
+    }
+
+    /**
+     * Asks one yes/no question, through the injected seam when there is one.
+     */
+    private fun ask(titleKey: String, messageKey: String): Boolean {
+        val title = localizationManager.getString(titleKey)
+        val message = localizationManager.getString(messageKey)
+        confirm?.let { return it(title, message) }
+        return JOptionPane.showConfirmDialog(
+            this, message, title, JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE
         ) == JOptionPane.YES_OPTION
-        if (!confirmed) return
-        applyDraft(store) { it.copy(hotkeys = HotkeyPresets.LEGACY.map { binding -> binding.copy() }) }
     }
 
     private fun saveBinding(binding: HotkeyBinding) {
@@ -1132,7 +1184,7 @@ class KeyboardPanel(
             )
         }
         val header = localizationManager.getString("settings_hotkeys.conflict_warning")
-        conflictHint.text = htmlText((listOf(header) + lines).joinToString("\n"))
+        conflictHint.text = htmlText((listOf(header) + lines).joinToString("\n"), conflictHint.font)
         conflictHint.isVisible = true
     }
 
@@ -1149,7 +1201,8 @@ class KeyboardPanel(
                     CommandFilter.UNASSIGNED -> "settings_hotkeys.filter_empty_unassigned"
                     else -> "settings_hotkeys.filter_empty_conflicts"
                 }
-            )
+            ),
+            emptyHint.font,
         )
         emptyHint.isVisible = true
     }
@@ -1160,7 +1213,7 @@ class KeyboardPanel(
             detailsText = localizationManager.getString("settings_hotkeys.details_placeholder")
             detailsTitle.text = ""
             detailsTitle.isVisible = false
-            detailsBody.text = htmlText(detailsText)
+            detailsBody.text = htmlText(detailsText, detailsBody.font)
             detailsRequirement.text = ""
             detailsRequirement.isVisible = false
             detailsPanel.revalidate()
@@ -1189,9 +1242,9 @@ class KeyboardPanel(
 
         detailsTitle.text = actionDisplayName(action)
         detailsTitle.isVisible = true
-        detailsBody.text = htmlText(descriptionFor(action))
+        detailsBody.text = htmlText(descriptionFor(action), detailsBody.font)
         val note = listOfNotNull(requirement, conflictNote).joinToString("\n")
-        detailsRequirement.text = if (note.isEmpty()) "" else htmlText(note)
+        detailsRequirement.text = if (note.isEmpty()) "" else htmlText(note, detailsRequirement.font)
         detailsRequirement.isVisible = note.isNotEmpty()
         detailsPanel.revalidate()
     }
@@ -1296,18 +1349,23 @@ class KeyboardPanel(
         else -> null
     }
 
-    /** Wraps text for a [JLabel], honouring the panel's reading direction. */
-    private fun htmlText(text: String): String {
-        val escaped = text
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\n", "<br>")
+    /**
+     * Wraps text for a [JLabel], honouring the panel's reading direction.
+     *
+     * The breaks are computed from [measureFont] at the page's hint measure rather than left to a
+     * CSS `width`: Swing's HTML renderer converts CSS pixels at 96/72, so a 520px body drew about
+     * 690 pixels wide and pushed the whole page past the settings viewport. Breaking here keeps a
+     * description exactly as wide as every other explanation on the page.
+     */
+    private fun htmlText(text: String, measureFont: Font = font): String {
+        val lines = wrapToMeasure(text, measureFont, UIScale.scale(HINT_WIDTH))
+        val escaped = lines.joinToString("<br>") {
+            it.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        }
         val leftToRight = componentOrientation.isLeftToRight
         val dir = if (leftToRight) "ltr" else "rtl"
         val align = if (leftToRight) "left" else "right"
-        val width = UIScale.scale(520)
-        return "<html><body dir='$dir' style='width:${width}px; text-align:$align'>$escaped</body></html>"
+        return "<html><body dir='$dir' style='text-align:$align'>$escaped</body></html>"
     }
 
     private fun scopeLabel(scope: HotkeyScope): String = when (scope) {
@@ -1335,6 +1393,7 @@ class KeyboardPanel(
         showShortcut.repaint()
     }
 
+    /** Splits a binding into individual displayable key tokens, one chip each. */
     private fun tokenizeBinding(binding: HotkeyBinding): List<String> = buildList {
         if (binding.modifiers and InputEvent.CTRL_DOWN_MASK != 0) add("Ctrl")
         if (binding.modifiers and InputEvent.ALT_DOWN_MASK != 0) add("Alt")
@@ -1515,25 +1574,19 @@ class KeyboardPanel(
             override fun minimumLayoutSize(parent: Container) = preferredLayoutSize(parent)
 
             override fun layoutContainer(parent: Container) {
+                // Right to left, the first key reads at the right: the same band filled from its
+                // left edge in reverse order, so every chip stays inside the centred band.
                 val mirrored = !parent.componentOrientation.isLeftToRight
                 var x = ((parent.width - parent.bandWidth) / 2).coerceAtLeast(0)
                 val y = ((parent.height - parent.bandHeight) / 2).coerceAtLeast(0)
-                for (index in 0 until parent.componentCount) {
+                val order = (0 until parent.componentCount).let { if (mirrored) it.reversed() else it }
+                for (index in order) {
                     val child = parent.getComponent(index)
                     val size = child.preferredSize
                     child.setBounds(x, y, size.width, size.height)
-                    x += if (mirrored) -(size.width + gap) else size.width + gap
+                    x += size.width + gap
                 }
             }
-        }
-
-        /** Splits a binding into individual displayable key tokens. */
-        private fun tokenizeBinding(binding: HotkeyBinding): List<String> = buildList {
-            if (binding.modifiers and InputEvent.CTRL_DOWN_MASK  != 0) add("Ctrl")
-            if (binding.modifiers and InputEvent.ALT_DOWN_MASK   != 0) add("Alt")
-            if (binding.modifiers and InputEvent.SHIFT_DOWN_MASK != 0) add("Shift")
-            if (binding.modifiers and InputEvent.META_DOWN_MASK  != 0) add("⌘")
-            add(KeyEvent.getKeyText(binding.keyCode))
         }
     }
 
@@ -1605,14 +1658,14 @@ class KeyboardPanel(
 
                 val bg = if (muted) {
                     UIManager.getColor("Panel.background")?.let {
-                        Color(it.red, it.green, it.blue, 35)
+                        it.withAlpha(35)
                     } ?: Color(0, 0, 0, 20)
                 } else {
                     UIManager.getColor("Button.background") ?: Color(235, 235, 235)
                 }
 
                 val borderColor = (UIManager.getColor("Component.borderColor") ?: Color(160, 160, 160))
-                    .let { Color(it.red, it.green, it.blue, borderAlpha) }
+                    .withAlpha(borderAlpha)
 
                 // Background
                 g2.color = bg
@@ -1701,9 +1754,9 @@ class KeyboardPanel(
                 } else {
                     UIManager.getColor("Label.disabledForeground") ?: Color.GRAY
                 }
-                g2.color = Color(base.red, base.green, base.blue, 26)
+                g2.color = base.withAlpha(26)
                 g2.fillRoundRect(0, 0, width, height, arc, arc)
-                g2.color = Color(base.red, base.green, base.blue, 70)
+                g2.color = base.withAlpha(70)
                 g2.stroke = BasicStroke(1f)
                 g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
             } finally {
@@ -1738,7 +1791,7 @@ class KeyboardPanel(
                 ?: return
             val g2 = g.create() as Graphics2D
             try {
-                g2.color = Color(lineColor.red, lineColor.green, lineColor.blue, 110)
+                g2.color = lineColor.withAlpha(110)
                 var y = 0
                 for (index in 0 until rowCount) {
                     if (rows.getOrNull(index) is CommandRow.Group && index > 0) {
@@ -1979,7 +2032,7 @@ class KeyboardPanel(
                         else -> if (selected) 24 else 14
                     }
                     if (fill > 0) {
-                        g2.color = Color(base.red, base.green, base.blue, fill)
+                        g2.color = base.withAlpha(fill)
                         g2.fillRoundRect(rect.x, rect.y, rect.width, rect.height, arc, arc)
                     }
                     val alpha = when {
@@ -1991,7 +2044,7 @@ class KeyboardPanel(
                     // Every visible row is repainted on a scroll, so the coloured glyph comes
                     // from the cache rather than being rendered again.
                     val glyphs = if (target == CommandRowAction.EDIT) editGlyph else clearGlyph
-                    val glyph = glyphs.forColor(Color(base.red, base.green, base.blue, alpha))
+                    val glyph = glyphs.forColor(base.withAlpha(alpha))
                     glyph.paintIcon(
                         this,
                         g2,
@@ -2005,4 +2058,100 @@ class KeyboardPanel(
         }
     }
 
+}
+
+/**
+ * Two groups on one line, at opposite edges, or on two lines when the line is too short.
+ *
+ * The hotkeys toolbar holds the list filter and the three actions on the selection. At the
+ * default dialog size they share a line; in a narrower dialog, a larger interface scale or a
+ * language with longer words they did not fit, and the line was clipped at the trailing edge,
+ * which cut "Reset All to Defaults" in half. Stacking keeps every control whole: the filter stays
+ * at the leading edge and the actions move under it, still at the trailing edge where the eye
+ * left them.
+ *
+ * The height depends on the width the container was given, so a change of arrangement asks the
+ * hierarchy to lay out again once; the arrangement it reported is what stops that from repeating.
+ */
+internal class EdgesOrStackedLayout(
+    private val horizontalGap: Int,
+    private val verticalGap: Int,
+) : LayoutManager {
+
+    /** Whether the last size this layout reported was the stacked one. */
+    private var reportedStacked = false
+
+    override fun addLayoutComponent(name: String?, comp: Component) = Unit
+    override fun removeLayoutComponent(comp: Component) = Unit
+
+    private fun groups(parent: Container): List<Component> =
+        parent.components.filter { it.isVisible }.take(2)
+
+    private fun lineWidth(groups: List<Component>): Int =
+        groups.sumOf { it.preferredSize.width } + horizontalGap * (groups.size - 1).coerceAtLeast(0)
+
+    private fun stacks(parent: Container, groups: List<Component>): Boolean {
+        val available = parent.width - parent.insets.left - parent.insets.right
+        return groups.size == 2 && parent.width > 0 && available < lineWidth(groups)
+    }
+
+    private fun size(parent: Container, width: (Component) -> Int): Dimension {
+        val groups = groups(parent)
+        val insets = parent.insets
+        val stacked = stacks(parent, groups)
+        reportedStacked = stacked
+        val heights = groups.map { it.preferredSize.height }
+        val w = if (stacked) groups.maxOfOrNull(width) ?: 0
+        else groups.sumOf(width) + horizontalGap * (groups.size - 1).coerceAtLeast(0)
+        val h = if (stacked) heights.sum() + verticalGap else heights.maxOrNull() ?: 0
+        return Dimension(w + insets.left + insets.right, h + insets.top + insets.bottom)
+    }
+
+    override fun preferredLayoutSize(parent: Container): Dimension = size(parent) { it.preferredSize.width }
+
+    override fun minimumLayoutSize(parent: Container): Dimension {
+        val groups = groups(parent)
+        val insets = parent.insets
+        val stacked = stacks(parent, groups)
+        val heights = groups.map { it.preferredSize.height }
+        val h = if (stacked || groups.size < 2) heights.sum() + if (stacked) verticalGap else 0
+        else heights.maxOrNull() ?: 0
+        // The narrowest the toolbar can be is the wider group on a line of its own.
+        val w = groups.maxOfOrNull { it.preferredSize.width } ?: 0
+        return Dimension(w + insets.left + insets.right, h + insets.top + insets.bottom)
+    }
+
+    override fun layoutContainer(parent: Container) {
+        val groups = groups(parent)
+        if (groups.isEmpty()) return
+        val insets = parent.insets
+        val left = insets.left
+        val right = parent.width - insets.right
+        val leftToRight = parent.componentOrientation.isLeftToRight
+        val stacked = stacks(parent, groups)
+
+        fun place(group: Component, y: Int, atLeadingEdge: Boolean) {
+            val d = group.preferredSize
+            val w = minOf(d.width, right - left)
+            val x = if (atLeadingEdge == leftToRight) left else right - w
+            group.setBounds(x, y, w, d.height)
+        }
+
+        if (stacked) {
+            place(groups[0], insets.top, atLeadingEdge = true)
+            place(groups[1], insets.top + groups[0].preferredSize.height + verticalGap, atLeadingEdge = false)
+        } else {
+            val height = groups.maxOf { it.preferredSize.height }
+            groups.forEachIndexed { index, group ->
+                val d = group.preferredSize
+                place(group, insets.top + (height - d.height) / 2, atLeadingEdge = index == 0)
+            }
+        }
+
+        // The height reported before this width was known was for the other arrangement.
+        if (stacked != reportedStacked) {
+            reportedStacked = stacked
+            SwingUtilities.invokeLater { parent.revalidate() }
+        }
+    }
 }

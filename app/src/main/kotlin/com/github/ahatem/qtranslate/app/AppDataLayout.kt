@@ -48,9 +48,8 @@ enum class LegacyConflictChoice { PORTABLE, INSTALLED }
  * Resolves the [ResolvedAppData] for this process.
  *
  * The mode comes from an explicit override or a marker file, never from whether a directory happens
- * to be writable. Writability was the previous rule and it was environment-dependent: the same
- * installation stored data in two places depending on UAC elevation, and moving a folder or mounting
- * it read-only silently relocated a user's settings and history.
+ * to be writable. Writability is environment-dependent: the same installation would store data in
+ * two places depending on UAC elevation, and moving a folder or mounting it read-only would relocate a user's settings and history.
  */
 object AppDataLayout {
 
@@ -111,7 +110,7 @@ object AppDataLayout {
         val environment: (String) -> String? = { null },
         val markerExists: (File) -> Boolean = { it.isFile },
         val mutableStatePresent: (File) -> Boolean = ::hasMutableState,
-        val writable: (File) -> Boolean = { it.canWrite() },
+        val writable: (File) -> Boolean = ::canCreateFilesIn,
         val installedChoiceRecorded: (File) -> Boolean = { File(it, MODE_DECISION_FILE).isFile }
     )
 
@@ -175,7 +174,7 @@ object AppDataLayout {
             return ResolvedAppData(
                 mode = AppDataMode.PORTABLE,
                 installationRoot = distributionRoot,
-                userDataRoot = prepareUserDataRoot(distributionRoot, environment.writable)
+                userDataRoot = preparePortableRoot(distributionRoot, environment)
             )
         }
 
@@ -286,6 +285,30 @@ object AppDataLayout {
     }
 
     /**
+     * Prepares a portable copy's own folder, and says where earlier data is when that fails.
+     *
+     * The portable ZIP ships [PORTABLE_MARKER]. A 1.5.x copy unpacked into a read-only folder such as
+     * Program Files kept its data in the per-user location, so the same folder updated in place is
+     * now portable and unwritable, and the user's settings are somewhere the error never mentioned.
+     * The location is still not switched, for the reason [prepareUserDataRoot] gives; the message
+     * names the data and the one change that reaches it.
+     */
+    private fun preparePortableRoot(distributionRoot: File, environment: Environment): File =
+        try {
+            prepareUserDataRoot(distributionRoot, environment.writable)
+        } catch (failure: AppDataLayoutException) {
+            val installedRoot = installedUserDataRoot(environment)
+            if (!environment.mutableStatePresent(installedRoot)) throw failure
+            throw AppDataLayoutException(
+                failure.message.orEmpty() + "\n\n" +
+                    "Settings from an earlier QTranslate are in:\n  ${installedRoot.absolutePath}\n" +
+                    "To keep using them from this folder, delete $PORTABLE_MARKER beside QTranslate " +
+                    "and start it again.",
+                failure
+            )
+        }
+
+    /**
      * Writes [PORTABLE_MARKER] so an adopted legacy layout keeps resolving as portable.
      *
      * Best effort: a distribution on read-only media cannot be written to, and re-detecting the same
@@ -320,3 +343,14 @@ object AppDataLayout {
         AppDataLayout::class.java.protectionDomain?.codeSource?.location?.toURI()?.let(::File)
     }.getOrNull()
 }
+
+/**
+ * Whether a file can actually be created in [directory]. `File.canWrite()` reads only the read-only
+ * attribute on Windows, so a folder that permissions protect, such as Program Files, passed it and
+ * the application then started without being able to save anything.
+ */
+internal fun canCreateFilesIn(directory: File): Boolean = runCatching {
+    val probe = File.createTempFile(".qtranslate-write-", ".tmp", directory)
+    probe.delete()
+    true
+}.getOrDefault(false)
