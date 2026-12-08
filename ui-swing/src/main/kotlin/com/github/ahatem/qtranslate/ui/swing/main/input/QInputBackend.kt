@@ -142,7 +142,8 @@ internal class QInputBackend(
                     QInputEvent.MouseButton.OTHER -> MouseButtonId.OTHER
                 },
                 pressed = event.isPressed,
-                location = Point(event.x().toInt(), event.y().toInt())
+                location = Point(event.x().toInt(), event.y().toInt()),
+                timestampMs = if (event.timestampMicros() > 0) event.timestampMicros() / 1000 else Long.MIN_VALUE
             )
             QInputEvent.Kind.MOUSE_MOVE -> GlobalInputEvent.MouseMove(
                 location = Point(event.x().toInt(), event.y().toInt())
