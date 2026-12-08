@@ -41,6 +41,60 @@ internal object CaptureGeometry {
         return Rectangle(left, top, width, height)
     }
 
+    /**
+     * Maps a panel-local selection to device pixels of one display's native capture.
+     *
+     * [displayBounds] is the display in the same panel-local, logical coordinates as [selection];
+     * [nativeSize] is that display's device-resolution capture. Returns null when the selection
+     * is not wholly on this display, so the caller can fall back to the logical composite.
+     */
+    fun selectionToDisplayImage(
+        selection: Rectangle,
+        displayBounds: Rectangle,
+        nativeSize: Dimension,
+    ): Rectangle? {
+        if (selection.width <= 0 || selection.height <= 0) return null
+        if (displayBounds.width <= 0 || displayBounds.height <= 0) return null
+        if (!displayBounds.contains(selection)) return null
+        val scaleX = nativeSize.width.toDouble() / displayBounds.width
+        val scaleY = nativeSize.height.toDouble() / displayBounds.height
+        val localX = selection.x - displayBounds.x
+        val localY = selection.y - displayBounds.y
+        val left = floor(localX * scaleX).toInt().coerceIn(0, nativeSize.width)
+        val top = floor(localY * scaleY).toInt().coerceIn(0, nativeSize.height)
+        val right = ceil((localX + selection.width) * scaleX).toInt().coerceIn(0, nativeSize.width)
+        val bottom = ceil((localY + selection.height) * scaleY).toInt().coerceIn(0, nativeSize.height)
+        if (right <= left || bottom <= top) return null
+        return Rectangle(left, top, right - left, bottom - top)
+    }
+
+    /** Moves [selection] by [dx], [dy] without letting any part leave the panel. */
+    fun moveWithin(selection: Rectangle, dx: Int, dy: Int, panelSize: Dimension): Rectangle {
+        val maxX = max(0, panelSize.width - selection.width)
+        val maxY = max(0, panelSize.height - selection.height)
+        return Rectangle(
+            (selection.x + dx).coerceIn(0, maxX),
+            (selection.y + dy).coerceIn(0, maxY),
+            selection.width,
+            selection.height,
+        )
+    }
+
+    /**
+     * Grows or shrinks [selection] from its top-left anchor by [dw], [dh], keeping at least one
+     * pixel and staying inside the panel.
+     */
+    fun resizeWithin(selection: Rectangle, dw: Int, dh: Int, panelSize: Dimension): Rectangle {
+        val maxWidth = max(1, panelSize.width - selection.x)
+        val maxHeight = max(1, panelSize.height - selection.y)
+        return Rectangle(
+            selection.x,
+            selection.y,
+            (selection.width + dw).coerceIn(1, maxWidth),
+            (selection.height + dh).coerceIn(1, maxHeight),
+        )
+    }
+
     /** Clamps a drag selection to the panel, preserving a usable positive rectangle. */
     fun clampSelection(selection: Rectangle, panelSize: Dimension): Rectangle {
         val maxX = max(0, panelSize.width)

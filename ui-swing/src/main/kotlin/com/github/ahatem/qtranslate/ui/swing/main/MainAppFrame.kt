@@ -56,7 +56,9 @@ import com.github.ahatem.qtranslate.ui.swing.main.input.QInputPasteInjector
 import com.github.ahatem.qtranslate.ui.swing.main.layout.DockRoomPlanner
 import com.github.ahatem.qtranslate.ui.swing.main.layout.LayoutManager
 import com.github.ahatem.qtranslate.ui.swing.main.menus.*
+import com.github.ahatem.qtranslate.ui.swing.ocr.OcrProgressChip
 import com.github.ahatem.qtranslate.ui.swing.ocr.OcrWorkspaceDialog
+import com.github.ahatem.qtranslate.ui.swing.shared.util.connectedUsableScreenBounds
 import com.github.ahatem.qtranslate.ui.swing.quicktranslate.QuickTranslateDialog
 import com.github.ahatem.qtranslate.ui.swing.quicktranslate.LoadingIndicator
 import com.github.ahatem.qtranslate.ui.swing.quicktranslate.LoadingIndicatorState
@@ -103,6 +105,8 @@ class MainAppFrame(
      * key. Optional so a frame can be built without a translator, which simply hides the action.
      */
     private val translateString: (suspend (String, LanguageCode) -> Result<String>)? = null,
+    /** Translates in the OCR Workspace, apart from the main window's translation and history. */
+    private val ocrTranslator: com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceTranslator? = null,
     /** The application's own secrets, for the proxy password on the Network settings page. */
     private val appSecrets: AppSecretStore? = null,
     /**
@@ -159,6 +163,7 @@ class MainAppFrame(
     }
 
     private var ocrWorkspaceDialog: OcrWorkspaceDialog? = null
+    private var ocrProgressChip: OcrProgressChip? = null
 
     /**
      * True while an OCR-capture restore is being applied. Restoring the frame's
@@ -314,6 +319,7 @@ class MainAppFrame(
         dispatchSettings = { settingsStore.dispatch(it) },
         onOpenSnippingTool = { command -> openSnippingTool(command) },
         onOpenOcrSettings = { openSettingsDialog(openToOcr = true) },
+        onOpenOcrWorkspace = { start -> ensureOcrWorkspace()?.present(start) },
         onOpenDocumentTranslation = { file ->
             if (file != null) documentTranslationDialog.openWith(file) else documentTranslationDialog.open()
         },
@@ -865,11 +871,11 @@ class MainAppFrame(
                         is MainEvent.OpenOcrWorkspace -> {
                             openOcrWorkspace(
                                 image = event.image,
-                                autoTranslate = event.autoTranslate,
                                 initialText = event.initialText,
                                 initialRegions = event.initialRegions,
                                 initialLanguage = event.initialLanguage,
                                 ocrToken = event.ocrToken,
+                                initialError = event.initialError,
                             )
                         }
                         MainEvent.ShowMainWindow -> {
@@ -1202,19 +1208,33 @@ class MainAppFrame(
      */
     private fun openOcrWorkspace(
         image: ImageData,
-        autoTranslate: Boolean,
         initialText: String? = null,
         initialRegions: List<com.github.ahatem.qtranslate.api.ocr.OCRTextRegion> = emptyList(),
         initialLanguage: LanguageCode? = null,
         ocrToken: Long? = null,
+        initialError: com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceError? = null,
     ) {
+        val dialog = ensureOcrWorkspace() ?: return
+        dialog.openImage(
+            image = image,
+            label = localizer.getString("ocr_workspace.captured_label"),
+            ocrToken = ocrToken,
+            initialText = initialText,
+            initialRegions = initialRegions,
+            initialLanguage = initialLanguage,
+            initialError = initialError,
+        )
+    }
+
+    /** The open OCR Workspace, created when there is none; null when OCR is unavailable. */
+    private fun ensureOcrWorkspace(): OcrWorkspaceDialog? {
         val extraction = ocrExtractionUseCase
         if (extraction == null) {
             logger.warn("OCR Workspace requested without an extraction use case")
-            return
+            return null
         }
         val existing = ocrWorkspaceDialog?.takeIf { !it.isWorkspaceClosed() }
-        val dialog = existing ?: run {
+        return existing ?: run {
             lateinit var created: OcrWorkspaceDialog
             created = OcrWorkspaceDialog(
                 owner = null,
@@ -1249,6 +1269,7 @@ class MainAppFrame(
                     // newer workspace reference.
                     if (ocrWorkspaceDialog === created) ocrWorkspaceDialog = null
                 },
+                translator = ocrTranslator,
             )
             created.applyComponentOrientation(
                 if (localizer.isRtl) ComponentOrientation.RIGHT_TO_LEFT
@@ -1257,15 +1278,36 @@ class MainAppFrame(
             ocrWorkspaceDialog = created
             created
         }
-        dialog.openImage(
-            image = image,
-            label = localizer.getString("ocr_workspace.captured_label"),
-            autoTranslate = autoTranslate,
-            ocrToken = ocrToken,
-            initialText = initialText,
-            initialRegions = initialRegions,
-            initialLanguage = initialLanguage,
+    }
+
+    /**
+     * Shows "Recognizing text..." beside the capture while an immediate workflow runs. The overlay
+     * has closed and the main window may be hidden, so without this the wait had nothing on
+     * screen. The chip appears only if recognition is still running after a moment, closes as
+     * soon as it ends, and its Cancel stops the workflow and puts the windows back.
+     */
+    private fun showOcrProgress(selectionOnScreen: java.awt.Rectangle, onCancelled: () -> Unit) {
+        ocrProgressChip?.dispose()
+        val chip = OcrProgressChip(
+            text = localizer.getString("ocr_workspace.recognizing"),
+            cancelLabel = localizer.getString("ocr_workspace.cancel"),
+            onCancel = {
+                mainStore.dispatch(MainIntent.CancelOcrWorkflow)
+                onCancelled()
+            },
         )
+        ocrProgressChip = chip
+        appScope.launch(Dispatchers.Swing) {
+            val finished = withTimeoutOrNull(OCR_PROGRESS_DELAY_MS) {
+                mainStore.state.first { !it.isOcrRecognizing }
+            }
+            if (finished == null && ocrProgressChip === chip) {
+                chip.showNear(selectionOnScreen, connectedUsableScreenBounds())
+                mainStore.state.first { !it.isOcrRecognizing }
+            }
+            if (ocrProgressChip === chip) ocrProgressChip = null
+            chip.dispose()
+        }
     }
 
     private fun copyImageToClipboard(image: ImageData) {
@@ -1342,6 +1384,11 @@ class MainAppFrame(
                         prior?.let { restorePriorCaptureState(it, workspaceToRestore) }
                     },
                     onCapturedImage = onCapturedImage,
+                    onRecognitionStarted = { selectionOnScreen ->
+                        showOcrProgress(selectionOnScreen) {
+                            prior?.let { restorePriorCaptureState(it, workspaceToRestore) }
+                        }
+                    },
                 )
             }
         }
@@ -2220,3 +2267,6 @@ internal fun showsLoadingIndicator(
     popupPending: Boolean,
     isReplacing: Boolean,
 ): Boolean = isReplacing || (isLoading && popupPending)
+
+/** How long recognition may run before the progress chip appears, so a fast result does not flash it. */
+private const val OCR_PROGRESS_DELAY_MS = 250L

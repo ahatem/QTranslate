@@ -46,6 +46,12 @@ enum class LookupTool { DICTIONARY, IMAGES }
  */
 data class MainState(
     val isLoading: Boolean = false,
+    /**
+     * An immediate OCR workflow (Translate or Copy Text) is still recognizing its capture. The
+     * capture overlay has closed by then and the main window may be hidden, so the UI shows its
+     * own progress near the selection while this is true.
+     */
+    val isOcrRecognizing: Boolean = false,
     val inputText: String = "",
     val translatedText: String = "",
     /**

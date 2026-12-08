@@ -3,6 +3,7 @@ package com.github.ahatem.qtranslate.ui.swing.snippingtool
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyAction
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyBinding
 import com.github.ahatem.qtranslate.core.settings.data.HotkeyScope
+import com.github.ahatem.qtranslate.core.settings.data.OcrPostSelectionAction
 import java.awt.event.KeyEvent
 
 /**
@@ -56,4 +57,17 @@ internal fun HotkeyAction.captureToolbarAction(): CaptureToolbarAction? = when (
     HotkeyAction.OCR_ACTION_RECROP -> CaptureToolbarAction.RECROP
     HotkeyAction.OCR_ACTION_CANCEL -> CaptureToolbarAction.CANCEL
     else -> null
+}
+
+/**
+ * What confirming a selection (Enter, or a double-click on it) does for the saved post-selection
+ * workflow. The overlay never acts on release, so an immediate workflow becomes the confirm
+ * action, and the action toolbar setting confirms with Translate, its primary button.
+ */
+internal fun confirmAction(action: OcrPostSelectionAction): CaptureToolbarAction = when (action) {
+    OcrPostSelectionAction.SHOW_ACTIONS,
+    OcrPostSelectionAction.TRANSLATE -> CaptureToolbarAction.TRANSLATE
+    OcrPostSelectionAction.COPY_TEXT -> CaptureToolbarAction.COPY_TEXT
+    OcrPostSelectionAction.COPY_IMAGE -> CaptureToolbarAction.COPY_IMAGE
+    OcrPostSelectionAction.OPEN_WORKSPACE -> CaptureToolbarAction.WORKSPACE
 }

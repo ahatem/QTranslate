@@ -14,8 +14,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Enter on the capture dialog's root pane fires the Translate default button. Runs headless by
- * mounting the panel into a bare [JRootPane] the way the dialog does.
+ * Enter on the capture dialog's root pane confirms the selection with the primary action, Translate
+ * by default. Runs headless by mounting the panel into a bare [JRootPane] the way the dialog does.
  */
 class ScreenCaptureDefaultButtonTest {
 
@@ -42,12 +42,12 @@ class ScreenCaptureDefaultButtonTest {
         return panel
     }
 
-    /** Mirrors SnippingToolDialog: panel in the content pane, Translate as default button. */
+    /** Mirrors SnippingToolDialog: panel in the content pane, Enter bound to confirm. */
     private fun dialogSeam(panel: ScreenCapturePanel): JRootPane {
         val rootPane = JRootPane()
         rootPane.updateUI()
         rootPane.contentPane.add(panel, BorderLayout.CENTER)
-        rootPane.defaultButton = panel.translateButton
+        panel.installConfirmKey(rootPane)
         return rootPane
     }
 
@@ -118,5 +118,27 @@ class ScreenCaptureDefaultButtonTest {
         fireEnter(rootPane)
 
         assertEquals(0, translations.size, "disabled default button fired")
+    }
+
+    @Test
+    fun `enter runs a primary action that has no toolbar button`() {
+        val copies = mutableListOf<BufferedImage>()
+        val panel = ScreenCapturePanel(
+            onTranslate = { error("Enter must not translate") }, onCopyText = {},
+            onCopyImage = { copies.add(it) }, onSaveImage = {}, onRecrop = {}, onCancel = {},
+            primaryAction = CaptureToolbarAction.COPY_IMAGE,
+        )
+        panel.render(
+            ScreenCaptureState(
+                screenshot = BufferedImage(100, 80, BufferedImage.TYPE_INT_RGB),
+                selection = Rectangle(10, 10, 40, 30),
+                mode = CaptureMode.SELECTED,
+                showButtons = true,
+            )
+        )
+
+        fireEnter(dialogSeam(panel))
+
+        assertEquals(1, copies.size)
     }
 }

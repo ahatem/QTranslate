@@ -16,6 +16,7 @@ class CaptureToolbarFitTest {
         { actions += CaptureToolbarAction.TRANSLATE }, { actions += CaptureToolbarAction.COPY_TEXT },
         { actions += CaptureToolbarAction.COPY_IMAGE }, { actions += CaptureToolbarAction.SAVE_IMAGE },
         { actions += CaptureToolbarAction.RECROP }, { actions += CaptureToolbarAction.CANCEL },
+        { actions += CaptureToolbarAction.WORKSPACE },
         buttonLabels = ScreenCapturePanel.ButtonLabels(translate = "A deliberately very long localized translation label"),
     ).also { it.size = Dimension(1000, 600) }
 

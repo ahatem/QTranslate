@@ -17,8 +17,6 @@ import com.github.ahatem.qtranslate.ui.swing.shared.util.toImageData
 import java.awt.*
 import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
-import java.awt.event.MouseAdapter
-import java.awt.event.MouseEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.awt.image.BufferedImage
@@ -55,6 +53,11 @@ class SnippingToolDialog(
      * hidden. Normal OCR entry points leave this null.
      */
     private val onCapturedImage: ((BufferedImage) -> Unit)? = null,
+    /**
+     * Called after a Translate or Copy Text workflow has been dispatched, with the selection in
+     * screen coordinates, so the host can show progress beside it while the text is recognized.
+     */
+    private val onRecognitionStarted: ((Rectangle) -> Unit)? = null,
 ) : JDialog(owner, "", true) {
 
     private val definition = settingsStore.state.value.originalConfiguration
@@ -71,7 +74,9 @@ class SnippingToolDialog(
         isUndecorated = true
         bounds = getVirtualScreenBounds()
 
-        val screenshot = Robot().createScreenCapture(bounds)
+        val robot = Robot()
+        val screenshot = robot.createScreenCapture(bounds)
+        val displayCaptures = captureScaledDisplays(robot, bounds.location)
         val initialState = ScreenCaptureState(screenshot = screenshot)
 
         controller = ScreenCaptureController(
@@ -89,12 +94,13 @@ class SnippingToolDialog(
                 controller.updateState(stateWithButtons)
             },
             selectionBounds = { Dimension(bounds.width, bounds.height) },
-            onSelectionCommitted = ::onSelectionCommitted,
+            onConfirm = { panel.confirm() },
         )
 
         val labels = ScreenCapturePanel.ButtonLabels(
             translate = localizer.getString("screen_capture.translate"),
             copyText = localizer.getString("screen_capture.copy_text"),
+            workspace = localizer.getString("screen_capture.workspace"),
             copyImage = localizer.getString("screen_capture.copy_image"),
             saveImage = localizer.getString("screen_capture.save_image"),
             recrop = localizer.getString("screen_capture.recrop"),
@@ -106,6 +112,7 @@ class SnippingToolDialog(
         val tooltips = ScreenCapturePanel.ButtonTooltips(
             translate = withShortcut(localizer.getString("screen_capture.translate_tooltip"), shortcuts[HotkeyAction.OCR_ACTION_TRANSLATE]),
             copyText = withShortcut(localizer.getString("screen_capture.copy_text_tooltip"), shortcuts[HotkeyAction.OCR_ACTION_COPY_TEXT]),
+            workspace = localizer.getString("screen_capture.workspace_tooltip"),
             copyImage = withShortcut(localizer.getString("screen_capture.copy_image_tooltip"), shortcuts[HotkeyAction.OCR_ACTION_COPY_IMAGE]),
             saveImage = withShortcut(localizer.getString("screen_capture.save_image_tooltip"), shortcuts[HotkeyAction.OCR_ACTION_SAVE_IMAGE]),
             recrop = withShortcut(localizer.getString("screen_capture.recrop_tooltip"), shortcuts[HotkeyAction.OCR_ACTION_RECROP]),
@@ -121,21 +128,24 @@ class SnippingToolDialog(
             },
             onRecrop = { controller.resetToIdle() },
             onCancel = { dispose() },
+            onWorkspace = { capturedImage -> performWorkflow(OcrPostSelectionAction.OPEN_WORKSPACE, capturedImage) },
             buttonLabels = labels,
             buttonTooltips = tooltips,
+            primaryAction = confirmAction(resolved.action),
         )
 
         panel.attachController(controller)
+        panel.displayCaptures = displayCaptures
+        panel.hint = localizer.getString("screen_capture.hint")
+        panel.hintArea = pointerDisplay()
         panel.setBounds(0, 0, bounds.width, bounds.height)
         contentPane.add(panel, BorderLayout.CENTER)
 
-        // The Translate button is presented as the primary action, so Enter
-        // activates it. Swing's default-button mechanism keeps Space on a
-        // focused secondary button and the existing Escape binding untouched, and
-        // only fires while the button is enabled (a selection exists).
-        rootPane.defaultButton = panel.translateButton
+        // Releasing the mouse only finishes the selection; Enter confirms it.
+        panel.installConfirmKey(rootPane)
 
         setupListeners()
+        installSelectionKeys()
         installCaptureShortcuts()
         panel.render(initialState)
         addWindowListener(object : WindowAdapter() {
@@ -149,19 +159,6 @@ class SnippingToolDialog(
         isVisible = true
     }
 
-    /**
-     * Shift is the documented one-gesture override back to the toolbar. It is checked only for
-     * the selection that starts in IDLE, so adjusting an existing selection still behaves as a
-     * normal move/resize.
-     */
-    private fun onSelectionCommitted(shiftDown: Boolean) {
-        val action = resolved.action
-        if (action == OcrPostSelectionAction.SHOW_ACTIONS) return
-        if (shiftDown) return // The controller has already made the toolbar visible.
-        val image = panel.getSelectedImage() ?: return
-        performWorkflow(action, image)
-    }
-
     private fun performWorkflow(action: OcrPostSelectionAction, image: BufferedImage) {
         if (action == OcrPostSelectionAction.SHOW_ACTIONS) return
         // From here the workflow owns the window state; a dismissed restore must
@@ -173,6 +170,8 @@ class SnippingToolDialog(
             return
         }
         val imageData = image.toImageData("png")
+        val selectionOnScreen = panel.currentStatePublic?.selection
+            ?.let { Rectangle(it).apply { translate(bounds.x, bounds.y) } }
         mainStore.dispatch(
             MainIntent.OcrWorkflowImage(
                 image = imageData,
@@ -181,6 +180,11 @@ class SnippingToolDialog(
             )
         )
         dispose()
+        if (selectionOnScreen != null &&
+            (action == OcrPostSelectionAction.TRANSLATE || action == OcrPostSelectionAction.COPY_TEXT)
+        ) {
+            onRecognitionStarted?.invoke(selectionOnScreen)
+        }
     }
 
     private fun saveImageToFile(image: BufferedImage): Boolean {
@@ -201,20 +205,57 @@ class SnippingToolDialog(
     }
 
     private fun setupListeners() {
+        // Esc and Cancel are the only ways out. A press outside the selection draws a new one
+        // (see ScreenCaptureController) rather than closing and losing the capture.
         rootPane.registerKeyboardAction(
             { dispose() },
             KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
             JComponent.WHEN_IN_FOCUSED_WINDOW
         )
+    }
 
-        panel.addMouseListener(object : MouseAdapter() {
-            override fun mousePressed(e: MouseEvent) {
-                val state = panel.currentStatePublic ?: return
-                val sel = state.selection
-                if (state.mode == CaptureMode.SELECTED && (sel == null || !sel.contains(e.point))) {
-                    dispose()
-                }
+    /** The panel-local bounds of the display under the pointer, where the hint is centred. */
+    private fun pointerDisplay(): Rectangle? {
+        val pointer = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull()
+        val display = usableDisplays.firstOrNull { pointer != null && it.contains(pointer) }
+            ?: usableDisplays.firstOrNull()
+            ?: return null
+        return Rectangle(display).apply { translate(-bounds.x, -bounds.y) }
+    }
+
+    /**
+     * Keyboard adjustment of a finished selection: arrows move it by one pixel (ten with Shift),
+     * Ctrl+arrows resize it, and Ctrl+C copies its text. Installed before the user's capture
+     * shortcuts so a binding the user chose for one of these keys still wins.
+     */
+    private fun installSelectionKeys() {
+        val shift = java.awt.event.InputEvent.SHIFT_DOWN_MASK
+        val ctrl = java.awt.event.InputEvent.CTRL_DOWN_MASK
+        val directions = listOf(
+            KeyEvent.VK_LEFT to Point(-1, 0),
+            KeyEvent.VK_RIGHT to Point(1, 0),
+            KeyEvent.VK_UP to Point(0, -1),
+            KeyEvent.VK_DOWN to Point(0, 1),
+        )
+        directions.forEach { (key, d) ->
+            bindKey(KeyStroke.getKeyStroke(key, 0), "ocrCapture_move_$key") { controller.nudge(d.x, d.y) }
+            bindKey(KeyStroke.getKeyStroke(key, shift), "ocrCapture_moveFast_$key") {
+                controller.nudge(d.x * FAST_STEP, d.y * FAST_STEP)
             }
+            bindKey(KeyStroke.getKeyStroke(key, ctrl), "ocrCapture_resize_$key") { controller.resizeBy(d.x, d.y) }
+            bindKey(KeyStroke.getKeyStroke(key, ctrl or shift), "ocrCapture_resizeFast_$key") {
+                controller.resizeBy(d.x * FAST_STEP, d.y * FAST_STEP)
+            }
+        }
+        bindKey(KeyStroke.getKeyStroke(KeyEvent.VK_C, ctrl), "ocrCapture_copyText") {
+            panel.trigger(CaptureToolbarAction.COPY_TEXT)
+        }
+    }
+
+    private fun bindKey(stroke: KeyStroke, key: String, action: () -> Unit) {
+        rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(stroke, key)
+        rootPane.actionMap.put(key, object : AbstractAction() {
+            override fun actionPerformed(e: ActionEvent?) = action()
         })
     }
 
@@ -235,6 +276,10 @@ class SnippingToolDialog(
                 }
             )
         }
+    }
+
+    private companion object {
+        const val FAST_STEP = 10
     }
 
     private fun withShortcut(base: String, binding: HotkeyBinding?): String {
