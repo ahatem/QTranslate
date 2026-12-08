@@ -378,6 +378,35 @@ class TranslatorSelectorTest {
     }
 
     @Test
+    fun `the service picker never reports a minimum height below its label and picker`() {
+        // The minimum was read before the label, picker and gear were added, so it was zero and a
+        // container that falls back to minimum sizes squashed the pickers to a sliver.
+        val selector = selector()
+        onEdt {
+            selector.render(
+                TranslatorSelectorState(
+                    availableTranslators = services(2),
+                    selectedTranslatorId = "service-0",
+                    isLoading = false,
+                    style = ServiceSelectorStyle.ENHANCED,
+                )
+            )
+        }
+        onEdt {
+            val combo = descendants(selector).filterIsInstance<javax.swing.JComboBox<*>>().first()
+            val picker = combo.parent
+            assertTrue(
+                picker.minimumSize.height >= combo.preferredSize.height,
+                "picker minimum ${picker.minimumSize.height} is below the combo's ${combo.preferredSize.height}",
+            )
+            assertTrue(
+                selector.minimumSize.height >= picker.preferredSize.height,
+                "selector minimum ${selector.minimumSize.height} is below the picker's ${picker.preferredSize.height}",
+            )
+        }
+    }
+
+    @Test
     fun `a loading selector disables every service button`() {
         val selector = selector()
         onEdt { selector.render(state(services(2), loading = true)) }

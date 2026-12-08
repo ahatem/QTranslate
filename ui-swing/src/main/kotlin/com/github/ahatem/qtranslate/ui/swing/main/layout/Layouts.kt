@@ -217,7 +217,7 @@ object LayoutBuilders {
         bottomInset: Int = 0,
     ): JComponent? {
         if (rows.isEmpty()) return null
-        return JPanel(GridBagLayout()).apply {
+        return JPanel(PreferredHeightGridBagLayout()).apply {
             border = BorderFactory.createEmptyBorder(topInset, horizontalInset, bottomInset, horizontalInset)
             val gbc = GridBagConstraints().apply {
                 gridx = 0
@@ -231,6 +231,32 @@ object LayoutBuilders {
                 add(row, gbc)
             }
         }
+    }
+
+    /**
+     * A [GridBagLayout] that always arranges its children at their preferred sizes.
+     *
+     * The stock layout switches every child to its minimum size as soon as the container is
+     * narrower than its preferred width, so a slot holding a wide row (three service pickers, for
+     * example) squashed every row to its minimum height in a narrow window. Arranging from
+     * preferred sizes keeps each row at its own height, and the rows' horizontal weight still
+     * shrinks them to the width the slot is given. The slot's reported minimum size is unchanged,
+     * so the window can still be made narrow.
+     */
+    private class PreferredHeightGridBagLayout : GridBagLayout() {
+        private var arranging = false
+
+        override fun arrangeGrid(parent: Container) {
+            arranging = true
+            try {
+                super.arrangeGrid(parent)
+            } finally {
+                arranging = false
+            }
+        }
+
+        override fun getLayoutInfo(parent: Container, sizeflag: Int): GridBagLayoutInfo =
+            super.getLayoutInfo(parent, if (arranging) PREFERREDSIZE else sizeflag)
     }
 
     /** The footer: the bottom slot's rows, if any, above the status bar. */
