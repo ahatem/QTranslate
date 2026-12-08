@@ -47,10 +47,17 @@ $runtime = Join-Path $output 'runtime-image'
 if ($LASTEXITCODE -ne 0) { throw "jlink failed with exit code $LASTEXITCODE" }
 
 $imageParent = Join-Path $output 'app-image'
+# Issue #448: left to its defaults the JVM sizes the heap from the machine, not the app. G1 starts
+# at 1/64 of physical memory (1 GB on a 64 GB machine) and reserves bookkeeping for a quarter of
+# it, so the app looked like it used that much while its live data was about 50 MB. A small
+# starting heap, a cap and the Serial collector keep a resident tray app small; the cap leaves
+# room for large OCR images and documents.
+$javaOptions = @('-Dfile.encoding=UTF-8', '-Xms32m', '-Xmx768m', '-XX:+UseSerialGC')
+$javaOptionArguments = $javaOptions | ForEach-Object { '--java-options'; $_ }
 & jpackage --type app-image --name QTranslate --input $inputDir `
     --main-jar QTranslate.jar --main-class com.github.ahatem.qtranslate.app.MainKt `
     --app-version $PackageVersion --icon 'ui-swing/src/main/resources/icons/app/icon.ico' `
-    --runtime-image $runtime --dest $imageParent --java-options '-Dfile.encoding=UTF-8'
+    --runtime-image $runtime --dest $imageParent @javaOptionArguments
 if ($LASTEXITCODE -ne 0) { throw "jpackage failed with exit code $LASTEXITCODE" }
 
 $image = Join-Path $imageParent 'QTranslate'

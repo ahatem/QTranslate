@@ -5,10 +5,12 @@ import com.github.ahatem.qtranslate.ui.swing.shared.icon.IconSet
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.Icons
 import com.github.ahatem.qtranslate.ui.swing.shared.util.applyForegroundColorFilter
 import java.awt.BorderLayout
+import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.event.ComponentAdapter
 import java.awt.event.ComponentEvent
 import javax.swing.JButton
+import javax.swing.JComponent
 import javax.swing.JMenuItem
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
@@ -22,6 +24,8 @@ internal class OcrAcquisitionBar(
     private val onCopy: () -> Unit,
     private val onSave: () -> Unit,
     private val onSettings: () -> Unit,
+    /** Shown before the overflow button, such as the engine and language pickers. */
+    private val trailing: JComponent? = null,
 ) : JPanel(BorderLayout()) {
     internal data class Labels(val capture: String, val open: String, val paste: String,
         val copy: String, val save: String, val settings: String, val more: String)
@@ -46,6 +50,17 @@ internal class OcrAcquisitionBar(
         addActionListener { if (isShowing) menu().show(this, 0, height) }
     }
     private var imageAvailable = false
+    /** The width the trailing pickers may take; they give way before Capture is cut off. */
+    private var trailingLimit = Int.MAX_VALUE
+    private val trailingHolder: JPanel? = trailing?.let { content ->
+        object : JPanel(BorderLayout()) {
+            override fun getPreferredSize(): Dimension =
+                content.preferredSize.let { Dimension(minOf(it.width, trailingLimit), it.height) }
+        }.apply { isOpaque = false; add(content) }
+    }
+
+    /** The width the trailing component is given at the last [updateForWidth]. */
+    internal val trailingWidth: Int get() = trailingHolder?.preferredSize?.width ?: 0
 
     init {
         add(JPanel(FlowLayout(FlowLayout.LEADING, 3, 2)).apply {
@@ -54,6 +69,7 @@ internal class OcrAcquisitionBar(
         }, BorderLayout.CENTER)
         add(JPanel(FlowLayout(FlowLayout.TRAILING, 3, 2)).apply {
             isOpaque = false
+            trailingHolder?.let(::add)
             add(more)
         }, BorderLayout.LINE_END)
         addComponentListener(object : ComponentAdapter() {
@@ -66,9 +82,17 @@ internal class OcrAcquisitionBar(
     internal fun updateForWidth(width: Int) {
         val available = width - insets.left - insets.right - 24
         if (available <= 0) return
-        val full = listOf(capture, open, paste, more).sumOf { it.preferredSize.width } + 12
+        val pickers = trailing?.let { it.preferredSize.width + 3 } ?: 0
+        val full = listOf(capture, open, paste, more).sumOf { it.preferredSize.width } + 12 + pickers
         open.isVisible = available >= full - paste.preferredSize.width - 3
         paste.isVisible = available >= full
+        if (trailingHolder == null) return
+        val leading = listOf(capture, open, paste, more).filter { it.isVisible }.sumOf { it.preferredSize.width + 3 }
+        val limit = (available - leading - 6).coerceAtLeast(0)
+        if (limit != trailingLimit) {
+            trailingLimit = limit
+            trailingHolder.revalidate()
+        }
     }
 
     internal fun menu(): JPopupMenu = JPopupMenu().apply {

@@ -46,6 +46,12 @@ enum class LookupTool { DICTIONARY, IMAGES }
  */
 data class MainState(
     val isLoading: Boolean = false,
+    /**
+     * An immediate OCR workflow (Translate or Copy Text) is still recognizing its capture. The
+     * capture overlay has closed by then and the main window may be hidden, so the UI shows its
+     * own progress near the selection while this is true.
+     */
+    val isOcrRecognizing: Boolean = false,
     val inputText: String = "",
     val translatedText: String = "",
     /**
@@ -180,11 +186,6 @@ data class MainState(
     val availableTranslatorIds: List<String>
         get() = getAvailableServicesFor(ServiceRole.TRANSLATOR).map { it.id }
 }
-
-/** Opens the lookup dock on the dictionary, or closes it when the dictionary is what it shows. */
-fun MainState.withDictionaryPanelToggled(): MainState =
-    if (isDictionaryPanelVisible) copy(isLookupDockOpen = false)
-    else copy(isLookupDockOpen = true, lookupDockTool = LookupTool.DICTIONARY)
 
 /** Opens the lookup dock on [tool], or switches an open one to it. */
 fun MainState.withLookupDockOn(tool: LookupTool): MainState =

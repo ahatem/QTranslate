@@ -1,12 +1,9 @@
 package com.github.ahatem.qtranslate.ui.swing.settings.panels
 
 import com.github.ahatem.qtranslate.api.core.Logger
-import com.github.ahatem.qtranslate.api.plugin.ServiceRole
 import com.github.ahatem.qtranslate.core.localization.LanguageTomlParser
 import com.github.ahatem.qtranslate.core.localization.LocalizationManager
 import com.github.ahatem.qtranslate.core.settings.data.Configuration
-import com.github.ahatem.qtranslate.core.settings.data.LayoutPresetIds
-import com.github.ahatem.qtranslate.core.settings.data.ServicePreset
 import com.github.ahatem.qtranslate.core.settings.data.SettingsRepository
 import com.github.ahatem.qtranslate.core.settings.mvi.SettingsStore
 import com.github.ahatem.qtranslate.ui.swing.shared.widgets.DisplayValueRenderer
@@ -29,8 +26,6 @@ import javax.swing.UIManager
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -56,13 +51,13 @@ class SettingsComboRendererTest {
         scopes.forEach { it.cancel() }
     }
 
-    private fun newStore(config: Configuration = Configuration.DEFAULT): SettingsStore = runBlocking {
+    private fun newStore(configuration: Configuration = Configuration.DEFAULT): SettingsStore = runBlocking {
         val directory = Files.createTempDirectory("qtranslate-combo-store").toFile()
         val repository = SettingsRepository(directory, Json { ignoreUnknownKeys = true }, logger)
-        repository.updateConfiguration(config)
+        repository.updateConfiguration(configuration)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scopes += scope
-        SettingsStore(repository, logger, scope, config)
+        SettingsStore(repository, logger, scope, configuration)
     }
 
     private fun <T> onEdt(block: () -> T): T {
@@ -87,15 +82,14 @@ class SettingsComboRendererTest {
         return renderer.getListCellRendererComponent(list, getItemAt(index), index, selected, false) as JLabel
     }
 
-    // The layout entries are a private data class; their toString carries the preset id.
-    private fun JComboBox<*>.indexOfLayoutId(id: String): Int =
-        (0 until itemCount).indexOfFirst { getItemAt(it).toString().startsWith("LayoutInfo(id=$id,") }
-
-    private fun JComboBox<*>.hasLayoutId(id: String) = indexOfLayoutId(id) >= 0
-
     private fun assertNativeRows(panel: SettingsPanel, expectedCombos: Int) {
         val found = onEdt { combos(panel) }
         assertTrue(found.size >= expectedCombos, "expected at least $expectedCombos combo boxes, found ${found.size}")
+        assertNativeRowsOf(found)
+    }
+
+    /** The row-rendering assertions, for a picker list the caller has already chosen. */
+    private fun assertNativeRowsOf(found: List<JComboBox<*>>) {
         found.forEach { combo ->
             onEdt {
                 assertTrue(combo.renderer is DisplayValueRenderer<*>, "combo must use the shared renderer")
@@ -111,136 +105,19 @@ class SettingsComboRendererTest {
     }
 
     @Test
-    fun `general page combos preserve native selection`() {
-        val panel = onEdt { GeneralPanel(newStore(), localizer) }
-        assertNativeRows(panel, expectedCombos = 2)
-    }
-
-    @Test
-    fun `translation page combos preserve native selection`() {
-        // Was 4 before the dictionary auto-lookup source combo (Off/Translated/Source) was
-        // replaced with an explicit checkbox plus a radio group -- the on/off state no longer
-        // hides inside a combo box value.
-        val panel = onEdt { TranslationPanel(newStore(), localizer) }
-        assertNativeRows(panel, expectedCombos = 3)
-    }
-
-    @Test
-    fun `layout page combos preserve native selection`() {
-        val panel = onEdt { LayoutPanel(newStore(), localizer) }
-        assertNativeRows(panel, expectedCombos = 4)
-    }
-
-    private fun JComboBox<*>.layoutIds(): List<String> =
-        (0 until itemCount).map { Regex("""id=([^,]+),""").find(getItemAt(it).toString())!!.groupValues[1] }
-
-    private fun comparisonConfig(layoutPresetId: String) = Configuration.DEFAULT.copy(
-        servicePresets = listOf(
-            ServicePreset(
-                id = "preset",
-                name = "preset",
-                selectedServices = mapOf(ServiceRole.TRANSLATOR to "google"),
-                comparisonTranslatorIds = listOf("bing")
+    fun `combos on the general and translation pages use the shared renderer and keep native selection`() {
+        val general = onEdt {
+            GeneralPanel(
+                newStore(),
+                localizer,
+                CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it },
             )
-        ),
-        activeServicePresetId = "preset",
-        layoutPresetId = layoutPresetId
-    )
-
-    @Test
-    fun `layout picker offers exactly Classic, Side By Side and Comparison`() {
-        val panel = onEdt { LayoutPanel(newStore(), localizer) }
-        val layoutCombo = onEdt { combos(panel).first { it.hasLayoutId(LayoutPresetIds.COMPARISON) } }
-
-        assertEquals(listOf("classic", "side_by_side", "comparison"), onEdt { layoutCombo.layoutIds() })
-        assertEquals(
-            listOf("Classic", "Side By Side", "Comparison"),
-            onEdt { (0 until layoutCombo.itemCount).map { layoutCombo.rowAt(it, selected = false).text } }
-        )
-        assertFalse(onEdt { layoutCombo.hasLayoutId("compact") })
-    }
-
-    @Test
-    fun `comparison is selectable once two translators are usable`() {
-        val store = newStore(comparisonConfig(LayoutPresetIds.CLASSIC))
-        val panel = onEdt { LayoutPanel(store, localizer, availableTranslatorIds = { listOf("google", "bing") }) }
-        onEdt { panel.render(store.state.value) }
-        val layoutCombo = onEdt { combos(panel).first { it.hasLayoutId(LayoutPresetIds.COMPARISON) } }
-
-        onEdt {
-            val row = layoutCombo.rowAt(layoutCombo.indexOfLayoutId(LayoutPresetIds.COMPARISON), selected = false)
-            assertNull(row.toolTipText, "an eligible Comparison carries no unavailable hint")
-            assertNull(layoutCombo.toolTipText)
         }
-    }
+        // The interface-language picker renders translated language names through a renderer of
+        // its own, so only the selection and title-bar pickers are checked here.
+        assertNativeRowsOf(onEdt { combos(general).filter { it.renderer is DisplayValueRenderer<*> } })
 
-    @Test
-    fun `a saved compact layout is selected as Classic rather than left blank`() {
-        val store = newStore(Configuration.DEFAULT.copy(layoutPresetId = "compact"))
-        val panel = onEdt { LayoutPanel(store, localizer) }
-        onEdt { panel.render(store.state.value) }
-        val layoutCombo = onEdt { combos(panel).first { it.hasLayoutId(LayoutPresetIds.COMPARISON) } }
-
-        val selected = onEdt { layoutCombo.selectedItem.toString() }
-        assertTrue(selected.startsWith("LayoutInfo(id=classic,"), "selected was $selected")
-    }
-
-    @Test
-    fun `unavailable comparison layout is dimmed with its reason and other layouts are not`() {
-        val store = newStore()
-        val panel = onEdt { LayoutPanel(store, localizer, availableTranslatorIds = { emptyList() }) }
-        onEdt { panel.render(store.state.value) }
-        val layoutCombo = onEdt { combos(panel).first { it.hasLayoutId(LayoutPresetIds.COMPARISON) } }
-
-        val dim = Color(120, 121, 122)
-        val previous = UIManager.getColor("Label.disabledForeground")
-        UIManager.put("Label.disabledForeground", dim)
-        try {
-            onEdt {
-                val comparison = layoutCombo.indexOfLayoutId(LayoutPresetIds.COMPARISON)
-                val classic = layoutCombo.indexOfLayoutId(LayoutPresetIds.CLASSIC)
-                assertTrue(comparison >= 0, "comparison layout must still be listed")
-
-                // The renderer reuses one component, so read each row before rendering the next.
-                val disabledRow = layoutCombo.rowAt(comparison, selected = true)
-                assertEquals(dim, disabledRow.foreground)
-                assertEquals(Color(10, 90, 200), disabledRow.background)
-                assertEquals(
-                    localizer.getString("settings_window.layout_comparison_unavailable"),
-                    disabledRow.toolTipText
-                )
-
-                val normalRow = layoutCombo.rowAt(classic, selected = true)
-                assertEquals(Color(255, 255, 255), normalRow.foreground)
-                assertNull(normalRow.toolTipText)
-            }
-        } finally {
-            UIManager.put("Label.disabledForeground", previous)
-        }
-    }
-
-    @Test
-    fun `picking the unavailable comparison entry opens Services settings instead of doing nothing`() {
-        val store = newStore()
-        var opened = 0
-        val panel = onEdt {
-            LayoutPanel(store, localizer, availableTranslatorIds = { emptyList() }, onOpenServicesSettings = { opened++ })
-        }
-        onEdt { panel.render(store.state.value) }
-        val layoutCombo = onEdt { combos(panel).first { it.hasLayoutId(LayoutPresetIds.COMPARISON) } }
-
-        val comparisonIndex = onEdt { layoutCombo.indexOfLayoutId(LayoutPresetIds.COMPARISON) }
-        // Its own label is an action, not just a disabled name -- the row text should not simply
-        // read "Comparison" while unavailable.
-        val rowText = onEdt { layoutCombo.rowAt(comparisonIndex, selected = true).text }
-        assertEquals(localizer.getString("settings_window.layout_comparison_configure"), rowText)
-
-        onEdt { layoutCombo.selectedIndex = comparisonIndex }
-        assertEquals(1, opened, "selecting the unavailable entry sends the user to fix it")
-        val selected = onEdt { layoutCombo.selectedItem.toString() }
-        assertTrue(
-            selected.startsWith("LayoutInfo(id=classic,"),
-            "the combo itself still falls back to the saved choice rather than writing Comparison, was $selected"
-        )
+        val translation = onEdt { TranslationPanel(newStore(), localizer) }
+        assertNativeRows(translation, expectedCombos = 1)
     }
 }

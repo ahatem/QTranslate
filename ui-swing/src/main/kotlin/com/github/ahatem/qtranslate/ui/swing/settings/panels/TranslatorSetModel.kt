@@ -10,7 +10,7 @@ import com.github.ahatem.qtranslate.core.settings.data.translatorSetIds
 import com.github.ahatem.qtranslate.api.plugin.ServiceRole
 
 /** A loaded service offered for a role, or a saved id that no loaded service answers to. */
-internal data class ServiceOption(val id: String, val name: String, val available: Boolean = true)
+internal data class ServiceEntry(val id: String, val name: String, val available: Boolean = true)
 
 internal data class TranslatorRow(
     val id: String,
@@ -27,7 +27,7 @@ internal enum class TranslatorSetHint { COMPARISON_AVAILABLE, NEEDS_ANOTHER, ROL
 internal data class TranslatorSetModel(
     val rows: List<TranslatorRow>,
     /** Loaded translators that are usable and not yet members, in registry order. */
-    val addable: List<ServiceOption>,
+    val addable: List<ServiceEntry>,
     /** Null when the set is empty: there is nothing to say about Comparison yet. */
     val hint: TranslatorSetHint?
 )
@@ -45,7 +45,7 @@ internal fun unavailableServiceName(id: String): String = ServiceId.parse(id)?.s
  * disabled. Comparison readiness is not derived from the rows: it goes through
  * [isComparisonEligible], the same predicate the layout picker and runtime use.
  */
-internal fun translatorSetModel(config: Configuration, installed: List<ServiceOption>): TranslatorSetModel {
+internal fun translatorSetModel(config: Configuration, installed: List<ServiceEntry>): TranslatorSetModel {
     val preset = config.getActivePreset()
     val members = preset?.translatorSetIds.orEmpty()
     val secondaries = preset?.secondaryTranslatorIds.orEmpty()
@@ -86,9 +86,9 @@ internal fun translatorSetModel(config: Configuration, installed: List<ServiceOp
  * choice is not among them, that choice shown as unavailable so Settings does not pretend it is
  * either gone or in effect.
  */
-internal fun serviceChoices(loaded: List<ServiceOption>, savedId: String?): List<ServiceOption?> {
+internal fun serviceChoices(loaded: List<ServiceEntry>, savedId: String?): List<ServiceEntry?> {
     val stale = savedId?.takeIf { id -> loaded.none { it.id == id } }
-        ?.let { ServiceOption(it, unavailableServiceName(it), available = false) }
+        ?.let { ServiceEntry(it, unavailableServiceName(it), available = false) }
     return listOf(null) + loaded + listOfNotNull(stale)
 }
 

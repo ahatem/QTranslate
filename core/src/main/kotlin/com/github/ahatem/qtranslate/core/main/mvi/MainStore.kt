@@ -19,6 +19,8 @@ import com.github.ahatem.qtranslate.core.ocr.OcrExtractionUseCase
 import com.github.ahatem.qtranslate.core.ocr.OcrRequestOwner
 import com.github.ahatem.qtranslate.core.ocr.preprocessOcrText
 import com.github.ahatem.qtranslate.core.ocr.resolveOcrLanguage
+import com.github.ahatem.qtranslate.core.ocr.workspace.OcrWorkspaceError
+import com.github.ahatem.qtranslate.core.ocr.workspace.workspaceError
 import com.github.ahatem.qtranslate.core.workspace.translation.ComparisonPolicy
 import com.github.ahatem.qtranslate.core.workspace.translation.ExtraOutputResult
 import com.github.ahatem.qtranslate.core.workspace.translation.RewriteUseCase
@@ -38,6 +40,7 @@ import com.github.ahatem.qtranslate.core.workspace.lookup.LookupWordUseCase
 import com.github.ahatem.qtranslate.core.workspace.lookup.SearchImagesUseCase
 import com.github.ahatem.qtranslate.core.settings.data.Configuration
 import com.github.ahatem.qtranslate.core.settings.data.LayoutPresetIds
+import com.github.ahatem.qtranslate.core.settings.data.PaneLayout
 import com.github.ahatem.qtranslate.core.settings.data.effectiveLayoutPresetId
 import com.github.ahatem.qtranslate.core.settings.data.isComparisonEligible
 import com.github.ahatem.qtranslate.core.settings.data.ExtraOutputRequest
@@ -414,7 +417,7 @@ class MainStore(
                 val availableIds = services
                     .filter { it.type == ServiceRole.TRANSLATOR }
                     .map { it.id }
-                config.layoutPresetId == LayoutPresetIds.COMPARISON &&
+                config.windowLayout.panes == PaneLayout.COMPARISON &&
                     !config.isComparisonEligible(availableIds)
             }
                 .distinctUntilChanged()
@@ -555,10 +558,6 @@ class MainStore(
             MainIntent.CheckForUpdates -> checkForUpdates()
             is MainIntent.TranslateDocument -> startDocumentTranslation(intent)
             MainIntent.CancelDocumentTranslation -> cancelDocumentTranslation()
-            MainIntent.PerformSpellCheck -> scope.launch {
-                handleSpellCheck(SpellCheckInput.from(_state.value, true), checkSetting = false)
-            }
-
             is MainIntent.Translate -> {
                 val workspaceToken = intent.ocrWorkspaceToken
                 if (workspaceToken != null && !ocrOwner.isCurrent(workspaceToken)) return
@@ -677,17 +676,11 @@ class MainStore(
                 destinationOverride = intent.destination,
             )
 
-            is MainIntent.OcrAndCopyText -> startOcrWorkflow(
-                image = intent.image,
-                action = OcrPostSelectionAction.COPY_TEXT,
-                destinationOverride = null,
-            )
+            MainIntent.CancelOcrWorkflow -> cancelOcrWorkflow()
 
             is MainIntent.ShowQuickTranslate -> startQuickTranslate(intent)
 
             is MainIntent.LookupWord -> scope.launch { handleLookupWord(intent) }
-
-            is MainIntent.ToggleDictionaryPanel -> _state.update { it.withDictionaryPanelToggled() }
 
             is MainIntent.OpenLookupDock -> _state.update { it.withLookupDockOn(intent.tool) }
 
@@ -796,9 +789,11 @@ class MainStore(
         destinationOverride: OcrTranslationDestination?,
     ) {
         var previousTranslation: OcrTranslation? = null
+        val recognizes = action == OcrPostSelectionAction.TRANSLATE || action == OcrPostSelectionAction.COPY_TEXT
         val claim = ocrOwner.claim {
             previousTranslation = ocrTranslation
             ocrTranslation = null
+            _state.update { it.copy(isOcrRecognizing = recognizes) }
         } ?: return
         // Only identities detached by this claim may be cancelled. A newer claim can install
         // its translation while cancellation invokes handlers, so never reread the shared slot.
@@ -814,15 +809,34 @@ class MainStore(
             OcrPostSelectionAction.OPEN_WORKSPACE -> startOwnedOcrJob(token) {
                 publishOcrEvent(
                     token,
-                    MainEvent.OpenOcrWorkspace(image = image, autoTranslate = false, ocrToken = token),
+                    MainEvent.OpenOcrWorkspace(image = image, ocrToken = token),
                 )
             }
             OcrPostSelectionAction.SHOW_ACTIONS -> Unit
             OcrPostSelectionAction.TRANSLATE,
             OcrPostSelectionAction.COPY_TEXT -> startOwnedOcrJob(token) {
-                handleOcrWorkflow(image, action, destinationOverride, token)
+                try {
+                    handleOcrWorkflow(image, action, destinationOverride, token)
+                } finally {
+                    // Covers success, failure and a crash alike, but only while this workflow
+                    // still owns OCR: a newer one has already set the flag for itself.
+                    ocrOwner.withCurrent(token) { _state.update { it.copy(isOcrRecognizing = false) } }
+                }
             }
         }
+    }
+
+    /**
+     * Supersedes a workflow that is still recognizing. Claiming ownership is what stops it: the
+     * old job can no longer publish, and is cancelled as well. A finished recognition has nothing
+     * left to stop, so this does nothing then and never cancels a translation it started.
+     */
+    private fun cancelOcrWorkflow() {
+        if (!_state.value.isOcrRecognizing) return
+        val claim = ocrOwner.claim {
+            _state.update { it.copy(isOcrRecognizing = false) }
+        } ?: return
+        claim.previousJob?.cancel()
     }
 
     /**
@@ -912,12 +926,21 @@ class MainStore(
         val preparedText = result?.let { preprocessOcrText(it.text, settings) }.orEmpty()
         if (preparedText.isBlank()) {
             // The capture overlay has already closed and the main window was hidden for it.
-            // A recognition failure must not strand the user on an invisible window with only
-            // a hidden status-bar message. Workspace actions restore their own window.
+            // A failure must neither strand the user on an invisible window nor throw the capture
+            // away: the workspace opens with the image and says what went wrong, so another
+            // language or engine is one click away instead of a new capture.
             return if (action == OcrPostSelectionAction.TRANSLATE ||
                 action == OcrPostSelectionAction.COPY_TEXT
             ) {
-                OcrPublication(events = listOf(MainEvent.ShowMainWindow))
+                OcrPublication(
+                    events = listOf(
+                        MainEvent.OpenOcrWorkspace(
+                            image = image,
+                            ocrToken = token,
+                            initialError = outcome.workspaceError() ?: OcrWorkspaceError.NoText,
+                        )
+                    )
+                )
             } else {
                 OcrPublication()
             }
@@ -942,7 +965,6 @@ class MainStore(
                     events = listOf(
                         MainEvent.OpenOcrWorkspace(
                             image = image,
-                            autoTranslate = true,
                             initialText = preparedText,
                             initialRegions = recognized.regions,
                             initialLanguage = recognized.detectedLanguage
@@ -1224,9 +1246,9 @@ class MainStore(
         )
     }
 
-    private suspend fun handleSpellCheck(input: SpellCheckInput, checkSetting: Boolean = true) {
+    private suspend fun handleSpellCheck(input: SpellCheckInput) {
         val snapshot = _state.value
-        if (!input.matches(snapshot, if (checkSetting) settingsState.value.isSpellCheckingEnabled else true)) return
+        if (!input.matches(snapshot, settingsState.value.isSpellCheckingEnabled)) return
         val corrections = if (input.isEnabled && input.text.isNotBlank()) {
             performSpellCheckUseCase(
                 currentState   = snapshot,
@@ -1237,7 +1259,7 @@ class MainStore(
             emptyList()
         }
         _state.update { current ->
-            if (input.matches(current, if (checkSetting) settingsState.value.isSpellCheckingEnabled else true))
+            if (input.matches(current, settingsState.value.isSpellCheckingEnabled))
                 current.copy(spellCheckCorrections = corrections)
             else current
         }

@@ -1,5 +1,6 @@
 package com.github.ahatem.qtranslate.ui.swing.shared.widgets
 
+import com.formdev.flatlaf.util.FontUtils
 import com.formdev.flatlaf.util.UIScale
 import com.github.ahatem.qtranslate.api.spellchecker.Correction
 import com.github.ahatem.qtranslate.ui.swing.shared.textpane.CorrectionHighlighter
@@ -42,6 +43,7 @@ import javax.swing.event.PopupMenuEvent
 import javax.swing.event.PopupMenuListener
 import javax.swing.text.AttributeSet
 import javax.swing.text.BadLocationException
+import javax.swing.text.DefaultCaret
 import javax.swing.text.SimpleAttributeSet
 import javax.swing.text.StyleConstants
 import javax.swing.text.StyleContext
@@ -120,6 +122,9 @@ class AdvancedTextPane(
     private var cachedCounterValue: Int = -1
     private var cachedCounterText: String = ""
     private var cachedDisabledFg: Color? = null
+    private var cachedHintFont: Font? = null
+    private var cachedHintBase: Font? = null
+    private var cachedHintText: String = ""
     private val paintInsets = Insets(0, 0, 0, 0)
 
     private val contextMenu: JPopupMenu by lazy { createContextMenu() }
@@ -237,7 +242,7 @@ class AdvancedTextPane(
                 // so the new text is scanned for characters the primary font cannot draw.
                 document.removeDocumentListener(documentListener)
 
-                this.text = text
+                replaceRenderedText(text, isEditable)
                 lastRenderedText  = text
                 lastEmittedText   = text
                 undoManager.discardAllEdits()
@@ -252,6 +257,24 @@ class AdvancedTextPane(
                 lastRenderedCorrections = corrections
             }
 
+        }
+    }
+
+    /**
+     * Issue #416: a read-only result must start at the top. `setText` leaves the caret at the
+     * end of the inserted text and scrolls whatever viewport holds this pane down to it, which
+     * for a comparison board or Quick Translate is the whole board. Holding the caret still
+     * while the text is replaced clamps it to the start and leaves every viewport where it was.
+     * Editable panes keep Swing's normal caret behaviour.
+     */
+    private fun replaceRenderedText(text: String, isEditable: Boolean) {
+        val held = (caret as? DefaultCaret)?.takeIf { !isEditable }
+        val policy = held?.updatePolicy
+        held?.updatePolicy = DefaultCaret.NEVER_UPDATE
+        try {
+            this.text = text
+        } finally {
+            if (held != null && policy != null) held.updatePolicy = policy
         }
     }
 
@@ -320,7 +343,7 @@ class AdvancedTextPane(
             val ltr = componentOrientation.isLeftToRight
 
             if (hasHint) {
-                g2.font = font
+                g2.font = hintFont()
                 g2.color = disabledFg
                 val fm = g2.fontMetrics
                 val x = if (ltr) insets.left + 2 else width - insets.right - 2 - fm.stringWidth(hintText)
@@ -344,6 +367,25 @@ class AdvancedTextPane(
     }
 
     /** Derived once per font rather than on every paint — `deriveFont` is not free. */
+    /**
+     * The pane's font, or the composite font of its family when the pane's font cannot draw the
+     * hint. Typed text gets per-character fallback from the document; the hint is drawn directly,
+     * so a bundled Latin face would otherwise show Arabic or CJK hints as empty boxes.
+     */
+    private fun hintFont(): Font {
+        val base = font
+        cachedHintFont?.let { if (cachedHintBase === base && cachedHintText == hintText) return it }
+        val resolved =
+            if (base.canDisplayUpTo(hintText) == -1) base
+            else FontUtils.getCompositeFont(base.family, base.style, base.size)
+        cachedHintBase = base
+        cachedHintText = hintText
+        cachedHintFont = resolved
+        return resolved
+    }
+
+    internal fun hintFontForTest(): Font = hintFont()
+
     private fun counterFont(): Font {
         val base = font
         if (cachedCounterBase !== base || cachedCounterFont == null) {
@@ -544,7 +586,9 @@ class AdvancedTextPane(
 
     override fun updateUI() {
         super.updateUI()
-        putClientProperty(HONOR_DISPLAY_PROPERTIES, true)
+        // Issue #416: do not override the theme's TextPane.background/foreground. Letting FlatLaf
+        // install them is what makes a custom .theme.json honour the output view's colours.
+        putClientProperty(HONOR_DISPLAY_PROPERTIES, false)
         // A theme switch invalidates the cached colour and the font derived from the old one.
         // Swing calls this for us then, which is why the caches need no listener of their own.
         cachedCounterFont = null

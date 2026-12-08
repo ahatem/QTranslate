@@ -39,6 +39,13 @@ class LocalizationManager(
     val activeLanguageFlow: StateFlow<LanguageCode> = _activeLanguage.asStateFlow()
     val activeLanguage: LanguageCode get() = _activeLanguage.value
 
+    /**
+     * The language the first load chose. Windows built at startup keep its text until QTranslate
+     * restarts, so Settings compares a newly chosen language against this, not the active one.
+     */
+    @Volatile var launchLanguage: LanguageCode? = null
+        private set
+
     val isRtl: Boolean
         get() = languageMetaCache[_activeLanguage.value]?.isRtl == true
 
@@ -97,6 +104,7 @@ class LocalizationManager(
             }
             loadAndCacheLanguage(languageCode)
             activeTranslations    = translationCache[languageCode] ?: emptyMap()
+            if (launchLanguage == null) launchLanguage = languageCode
             _activeLanguage.value = languageCode
             logger.debug("Language loaded: ${languageCode.tag}, isRtl=$isRtl")
         }
@@ -285,9 +293,6 @@ class LocalizationManager(
                 "and fell back to English. Its placeholders do not match the arguments: \"$template\""
         )
     }
-
-    fun getLanguageMeta(language: LanguageCode): LocalizedLanguageMeta? =
-        languageMetaCache[language]
 
     // -------------------------------------------------------------------------
     // Embedded fallback

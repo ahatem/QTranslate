@@ -317,7 +317,9 @@ val validateReleaseSizes by tasks.registering(ValidateReleaseSizesTask::class) {
     // regression on top of it.
     // Portable also raised (55 -> 56 MiB) for AI Plugin 2.0 per-capability profiles
     // (~0.05 MiB of compiled plugin bytecode), which tipped the portable bundle over the old cap.
-    maxAppBytes.set(58L * 1024 * 1024)
+    // App raised (58 -> 59 MiB) for the 1.6.0 OCR capture/workspace redesign and settings layout
+    // (~0.06 MiB of compiled UI code), which left the app JAR ~0.01 MiB over the old cap.
+    maxAppBytes.set(59L * 1024 * 1024)
     maxPortableBytes.set(56L * 1024 * 1024)
     maxBundledPluginsBytes.set(3L * 1024 * 1024)
     reportFile.set(releaseOutputDirectory.map { it.file("SIZE_REPORT.md") })

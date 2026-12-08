@@ -39,9 +39,9 @@ class ServicesPanel(
     private lateinit var renameBtn: JButton
     private lateinit var deleteBtn: JButton
     private lateinit var translatorSection: TranslatorSetSection
-    private val serviceComboBoxes = mutableMapOf<ServiceRole, JComboBox<ServiceOption>>()
+    private val serviceComboBoxes = mutableMapOf<ServiceRole, JComboBox<ServiceEntry>>()
     private val serviceEnabledChecks = mutableMapOf<ServiceRole, JCheckBox>()
-    private var servicesByRole: Map<ServiceRole, List<ServiceOption>> = emptyMap()
+    private var servicesByRole: Map<ServiceRole, List<ServiceEntry>> = emptyMap()
     private var lastState: SettingsState? = null
 
     init {
@@ -65,9 +65,8 @@ class ServicesPanel(
             }
         }
         // The same shape as the interface-language picker, through the same helper. These two rows
-        // ask the identical question — a picker plus the actions that operate on it — and used to
-        // answer it differently, two clicks apart in one dialog: labelled buttons on a row below
-        // here, icon buttons inline there.
+        // ask the identical question, a picker plus the actions that operate on it, so they answer
+        // it the same way: icon buttons inline.
         renameBtn = pickerAction(
             Icons.EDIT,
             localizationManager.getString("settings_services.rename_preset_btn")
@@ -97,6 +96,10 @@ class ServicesPanel(
         // the Primary, and Comparison is what the set becomes once two of its members are usable.
         val translatorsTitle = localizationManager.getString("settings_services.translators_group")
         addSeparator(translatorsTitle, trailing = buildEnabledCheck(ServiceRole.TRANSLATOR))
+        // The Enabled checkbox next to a heading reads as part of this preset, but it switches the
+        // role off for every preset at once. Saying so is the difference between a preference and
+        // an accident.
+        addHint(localizationManager.getString("settings_services.role_enabled_scope"))
         translatorSection = TranslatorSetSection(localizationManager, ::pickerAction) { store.dispatch(it) }
         registerSearchEntry(translatorsTitle, translatorSection)
         registerSearchEntry(
@@ -110,6 +113,7 @@ class ServicesPanel(
 
         // ── Every other role: one service each ────────────────────────────────
         addSeparator(localizationManager.getString("settings_services.other_services_group"))
+        addHint(localizationManager.getString("settings_services.role_enabled_scope"))
         gb.nextRow().spanLine().weightX(1.0).fill(GridBagConstraints.HORIZONTAL)
             .insets(4, 0, 0, 0)
             .add(buildOtherServices())
@@ -158,10 +162,10 @@ class ServicesPanel(
             serviceEnabledChecks[role] = this
         }
 
-    private fun buildServiceCombo(role: ServiceRole): JComboBox<ServiceOption> =
-        JComboBox<ServiceOption>().apply {
+    private fun buildServiceCombo(role: ServiceRole): JComboBox<ServiceEntry> =
+        JComboBox<ServiceEntry>().apply {
             name = "service-combo:${role.name}"
-            renderer = DisplayValueRenderer<ServiceOption>(
+            renderer = DisplayValueRenderer<ServiceEntry>(
                 text = { option ->
                     when {
                         option == null -> localizationManager.getString("settings_services.automatic")
@@ -174,7 +178,7 @@ class ServicesPanel(
             )
             addActionListener {
                 if (!isUpdatingFromState) {
-                    store.dispatch(SettingsIntent.UpdateServiceInActivePreset(role, (selectedItem as? ServiceOption)?.id))
+                    store.dispatch(SettingsIntent.UpdateServiceInActivePreset(role, (selectedItem as? ServiceEntry)?.id))
                 }
             }
         }
@@ -198,11 +202,11 @@ class ServicesPanel(
      * words is offered in both pickers. Takes the registry map rather than its values because
      * the key is the service id, which the combo needs to store the selection.
      */
-    private fun groupByRole(services: Map<String, Service>): Map<ServiceRole, List<ServiceOption>> {
-        val result = mutableMapOf<ServiceRole, MutableList<ServiceOption>>()
+    private fun groupByRole(services: Map<String, Service>): Map<ServiceRole, List<ServiceEntry>> {
+        val result = mutableMapOf<ServiceRole, MutableList<ServiceEntry>>()
         services.forEach { (id, service) ->
             service.roles.forEach { role ->
-                result.getOrPut(role) { mutableListOf() }.add(ServiceOption(id, service.name))
+                result.getOrPut(role) { mutableListOf() }.add(ServiceEntry(id, service.name))
             }
         }
         return result
@@ -244,7 +248,7 @@ class ServicesPanel(
      * Rebuilds a combo's items only when they changed, so an ordinary selection never replaces the
      * model under the popup that produced it, then selects the saved choice.
      */
-    private fun syncCombo(role: ServiceRole, combo: JComboBox<ServiceOption>, savedId: String?) {
+    private fun syncCombo(role: ServiceRole, combo: JComboBox<ServiceEntry>, savedId: String?) {
         val choices = serviceChoices(servicesByRole[role].orEmpty(), savedId)
         val current = List(combo.itemCount) { combo.getItemAt(it) }
         if (current != choices) {

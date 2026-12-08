@@ -15,11 +15,21 @@ enum class CaptureMode {
 enum class CaptureToolbarAction {
     TRANSLATE,
     COPY_TEXT,
+    WORKSPACE,
     COPY_IMAGE,
     SAVE_IMAGE,
     RECROP,
     CANCEL
 }
+
+/**
+ * One display captured at its device resolution.
+ *
+ * [bounds] is the display in the overlay panel's logical coordinates; [image] holds the display's
+ * real pixels, so on a 150% display it is one and a half times as wide as [bounds]. Only scaled
+ * displays get one: at 100% the logical composite already has every pixel.
+ */
+class DisplayCapture(val bounds: Rectangle, val image: BufferedImage)
 
 // Defines what a specific mouse action will do (move, resize corner, etc.)
 enum class MouseAction(val cursor: Int) {

@@ -261,18 +261,18 @@ internal class TranslatorSetSection(
                 min(UIScale.scale(220), (usableHeight - UIScale.scale(20)).coerceAtLeast(UIScale.scale(120)))
             )
 
-            val listModel = DefaultListModel<ServiceOption>()
+            val listModel = DefaultListModel<ServiceEntry>()
             val list = JList(listModel).apply {
                 name = "translator-add-list"
                 selectionMode = ListSelectionModel.SINGLE_SELECTION
-                cellRenderer = DisplayValueRenderer<ServiceOption>(text = { it?.name.orEmpty() })
+                cellRenderer = DisplayValueRenderer<ServiceEntry>(text = { it?.name.orEmpty() })
             }
             val search = JTextField().apply {
                 name = "translator-add-search"
                 toolTipText = localization.getString("common.search")
             }
 
-            fun choose(option: ServiceOption?) {
+            fun choose(option: ServiceEntry?) {
                 if (option == null) return
                 menu.isVisible = false
                 dispatch(SettingsIntent.AddTranslatorToActivePreset(option.id))

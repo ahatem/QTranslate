@@ -58,7 +58,7 @@ class OcrWorkspaceLifecycleTest {
                 first.closeWorkspace()
                 assertFalse(first.isDisplayable)
                 assertTrue(first.isWorkspaceClosed(), "cannot wait for queued WINDOW_CLOSED to stop reuse")
-                first.openImage(ImageData(byteArrayOf(1), "png", 1, 1), "rejected", false)
+                first.openImage(ImageData(byteArrayOf(1), "png", 1, 1), "rejected")
                 assertFalse(store(first).state.value.isLoadingImage)
 
                 replacement = owned?.takeIf { !it.isWorkspaceClosed() } ?: create().also { owned = it }
@@ -74,7 +74,7 @@ class OcrWorkspaceLifecycleTest {
                 // Direct dispose is covered as well as the WINDOW_CLOSING path.
                 replacement.dispose()
                 assertTrue(replacement.isWorkspaceClosed())
-                replacement.openImage(ImageData(byteArrayOf(3), "png", 3, 3), "rejected again", false)
+                replacement.openImage(ImageData(byteArrayOf(3), "png", 3, 3), "rejected again")
                 assertEquals("source B", store(replacement).state.value.recognizedText)
             }
         } finally {

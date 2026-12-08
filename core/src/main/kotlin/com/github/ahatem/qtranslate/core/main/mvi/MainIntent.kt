@@ -104,6 +104,12 @@ sealed interface MainIntent : UiIntent {
     ) : MainIntent
 
     /**
+     * Stops the OCR workflow that is still recognizing, so it never publishes. Does nothing once
+     * recognition has finished: the result has been shown by then.
+     */
+    data object CancelOcrWorkflow : MainIntent
+
+    /**
      * Existing image-drop/paste route. It always translates but now follows the saved OCR
      * destination preference (Main Window by default, preserving historic behavior).
      */
@@ -111,12 +117,6 @@ sealed interface MainIntent : UiIntent {
         val image: ImageData,
         val destination: OcrTranslationDestination? = null,
     ) : MainIntent
-
-    /**
-     * User requested OCR on an image to extract text and copy it to the clipboard —
-     * without triggering a translation. Emits [MainEvent.CopyToClipboard] on success.
-     */
-    data class OcrAndCopyText(val image: ImageData) : MainIntent
 
     /**
      * User requested text-to-speech for a specific text panel.
@@ -131,9 +131,6 @@ sealed interface MainIntent : UiIntent {
         val text: String? = null,
         val language: LanguageCode? = null
     ) : MainIntent
-
-    /** User manually triggered a spell check (or it was triggered automatically). */
-    data object PerformSpellCheck : MainIntent
 
     /**
      * User clicked a spell-check suggestion to apply it.
@@ -230,12 +227,6 @@ sealed interface MainIntent : UiIntent {
         val language: LanguageCode = LanguageCode.ENGLISH,
         val targetLanguage: LanguageCode? = null
     ) : MainIntent
-
-    /**
-     * User toggled the dictionary in the lookup dock: opens the dock on the dictionary, or closes
-     * it when the dictionary is what it already shows.
-     */
-    data object ToggleDictionaryPanel : MainIntent
 
     /** User opened the lookup dock on [tool], or switched an open dock to it. */
     data class OpenLookupDock(val tool: LookupTool) : MainIntent
