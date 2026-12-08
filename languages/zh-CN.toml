@@ -295,6 +295,7 @@ icon_set = "图标："
 icon_set_hint = "选择要使用的图标集。不包含某个特定图标的图标集会回退到 Lucide，因此部分图标集仍可正常使用。重启 QTranslate 以更改已显示在屏幕上的图标。"
 automatic_fallback = "自动（推荐）"
 language_files_immediate = "创建、编辑、导入和删除翻译文件会立即生效；“应用”和“取消”不影响这些操作。"
+language_restart = "重新启动 QTranslate，让所有窗口显示新语言。"
 ui_font_size_note = "界面字体决定字体系列。文字大小遵循上方的“界面缩放”；已存储的字体大小仍适用于此配置。"
 
 [settings_services]

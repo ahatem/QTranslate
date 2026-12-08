@@ -290,6 +290,7 @@ fallback_hint = "Záložní písmo se použije pro znaky, které písmo editoru 
 loading_fonts = "<Načítání písem...>"
 font_preview_text = "Příliš žluťoučký kůň úpěl ďábelské ódy — The quick brown fox jumps over the lazy dog"
 language_files_immediate = "Vytvoření, úprava, import a smazání souborů překladů se projeví okamžitě; tlačítka Použít a Zrušit se jich netýkají."
+language_restart = "Restartujte QTranslate, aby se všechna okna zobrazila v novém jazyce."
 ui_font_size_note = "Písmo rozhraní určuje rodinu písma. Velikost textu se řídí měřítkem rozhraní výše; uložená velikost písma se pro tuto konfiguraci stále používá."
 
 [settings_services]

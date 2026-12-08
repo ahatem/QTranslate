@@ -298,6 +298,7 @@ icon_set = "Biểu tượng:"
 icon_set_hint = "Chọn bộ biểu tượng để vẽ. Bộ nào thiếu một biểu tượng cụ thể sẽ dùng tạm Lucide, nên bộ thiếu vẫn hoạt động được. Khởi động lại QTranslate để đổi các biểu tượng đã hiện trên màn hình."
 automatic_fallback = "Tự động (Khuyến nghị)"
 language_files_immediate = "Việc tạo, chỉnh sửa, nhập và xóa tệp dịch có hiệu lực ngay; Áp dụng và Hủy không ảnh hưởng đến chúng."
+language_restart = "Khởi động lại QTranslate để hiển thị mọi cửa sổ bằng ngôn ngữ mới."
 ui_font_size_note = "Phông giao diện đặt họ phông. Cỡ chữ theo Tỷ lệ giao diện ở trên; cỡ phông đã lưu vẫn áp dụng cho cấu hình này."
 
 [settings_services]

@@ -300,6 +300,7 @@ loading_fonts = "<正在載入字型...>"
 font_preview_text = "中文測試：敏捷的棕色狐狸跳過了懶狗 — 大きな茶色の狐が怠け者の犬を飛び越えた"
 automatic_fallback = "自動（建議）"
 language_files_immediate = "建立、編輯、匯入和刪除翻譯檔案會立即生效；「套用」和「取消」不影響這些操作。"
+language_restart = "重新啟動 QTranslate，讓所有視窗顯示新語言。"
 ui_font_size_note = "介面字型決定字型家族。文字大小依照上方的「介面縮放」；已儲存的字型大小仍適用於此設定。"
 
 [settings_services]

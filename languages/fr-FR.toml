@@ -295,6 +295,7 @@ icon_set = "Icônes :"
 icon_set_hint = "Quel jeu d'icônes utiliser pour le dessin. Un jeu qui ne contient pas une icône donnée utilise Lucide en repli, donc un jeu partiel fonctionne. Redémarrez QTranslate pour changer les icônes déjà affichées."
 automatic_fallback = "Automatique (recommandé)"
 language_files_immediate = "La création, la modification, l'importation et la suppression de fichiers de traduction prennent effet immédiatement ; Appliquer et Annuler n'ont aucun effet sur eux."
+language_restart = "Redémarrez QTranslate pour afficher toutes les fenêtres dans la nouvelle langue."
 ui_font_size_note = "La police de l'interface définit la famille. La taille du texte suit l'échelle de l'interface ci-dessus ; la taille de police enregistrée s'applique toujours à cette configuration."
 
 [settings_services]
