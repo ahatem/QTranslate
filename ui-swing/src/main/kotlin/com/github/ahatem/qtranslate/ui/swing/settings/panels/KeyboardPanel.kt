@@ -17,6 +17,7 @@ import com.github.ahatem.qtranslate.ui.swing.main.MainGlobalKeyListener
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.IconSet
 import com.github.ahatem.qtranslate.ui.swing.shared.icon.Icons
 import com.github.ahatem.qtranslate.ui.swing.shared.util.formatChord
+import com.github.ahatem.qtranslate.ui.swing.shared.util.metaModifierLabel
 import com.github.ahatem.qtranslate.ui.swing.shared.util.withAlpha
 import java.awt.*
 import java.awt.image.BufferedImage
@@ -1398,7 +1399,7 @@ class KeyboardPanel(
         if (binding.modifiers and InputEvent.CTRL_DOWN_MASK != 0) add("Ctrl")
         if (binding.modifiers and InputEvent.ALT_DOWN_MASK != 0) add("Alt")
         if (binding.modifiers and InputEvent.SHIFT_DOWN_MASK != 0) add("Shift")
-        if (binding.modifiers and InputEvent.META_DOWN_MASK != 0) add("⌘")
+        if (binding.modifiers and InputEvent.META_DOWN_MASK != 0) add(metaModifierLabel("⌘"))
         add(KeyEvent.getKeyText(binding.keyCode))
     }
 

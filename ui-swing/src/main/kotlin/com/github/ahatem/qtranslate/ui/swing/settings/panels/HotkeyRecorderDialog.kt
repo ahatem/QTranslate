@@ -1,6 +1,7 @@
 package com.github.ahatem.qtranslate.ui.swing.settings.panels
 
 import com.formdev.flatlaf.FlatClientProperties
+import com.formdev.flatlaf.util.SystemInfo
 import com.formdev.flatlaf.util.UIScale
 import com.github.ahatem.qtranslate.core.localization.LocalizationManager
 import com.github.ahatem.qtranslate.core.settings.data.CommandRegistry
@@ -26,12 +27,6 @@ internal object HotkeyRecorderDialog {
         KeyEvent.VK_CAPS_LOCK, KeyEvent.VK_NUM_LOCK, KeyEvent.VK_SCROLL_LOCK,
         KeyEvent.VK_PRINTSCREEN, KeyEvent.VK_PAUSE, KeyEvent.VK_CANCEL,
         KeyEvent.VK_WINDOWS, KeyEvent.VK_CONTEXT_MENU
-    )
-
-    /** Keys treated as pure modifiers — they update the live combo preview, not the main key. */
-    private val MODIFIER_KEYS = setOf(
-        KeyEvent.VK_CONTROL, KeyEvent.VK_SHIFT,
-        KeyEvent.VK_ALT, KeyEvent.VK_ALT_GRAPH, KeyEvent.VK_META
     )
 
     fun show(
@@ -61,6 +56,7 @@ internal object HotkeyRecorderDialog {
         var isErrorState      = false
         var errorKeyCode      = 0
         var isReservedError   = false
+        val recorderModifiers = HotkeyRecorderModifiers(SystemInfo.isWindows)
 
         // ── dialog ──────────────────────────────────────────────────────────
         val dialog = JDialog(
@@ -292,11 +288,19 @@ internal object HotkeyRecorderDialog {
         }
 
         // ── key handling ─────────────────────────────────────────────────────
+        inputField.addFocusListener(object : FocusAdapter() {
+            override fun focusLost(e: FocusEvent) {
+                recorderModifiers.reset()
+                liveModifiers = 0
+                updateUI()
+            }
+        })
         inputField.addKeyListener(object : KeyAdapter() {
             override fun keyPressed(e: KeyEvent) {
                 e.consume()
                 isErrorState = false
                 isReservedError = false
+                val modifiers = recorderModifiers.update(e)
 
                 val resolvedKeyCode = when {
                     e.keyCode != KeyEvent.VK_UNDEFINED -> e.keyCode
@@ -322,9 +326,9 @@ internal object HotkeyRecorderDialog {
                         return
                     }
 
-                    e.keyCode in MODIFIER_KEYS -> {
+                    recorderModifiers.isModifierKey(e.keyCode) -> {
                         // Only modifier held — update live preview, don't capture yet
-                        liveModifiers = e.modifiersEx
+                        liveModifiers = modifiers
                         updateUI()
                         return
                     }
@@ -339,7 +343,7 @@ internal object HotkeyRecorderDialog {
                     }
 
                     else -> {
-                        if (isReservedBareCaptureKey(action, resolvedKeyCode, e.modifiersEx)) {
+                        if (isReservedBareCaptureKey(action, resolvedKeyCode, modifiers)) {
                             errorKeyCode    = resolvedKeyCode
                             isReservedError = true
                             isCaptureDone   = false
@@ -347,7 +351,7 @@ internal object HotkeyRecorderDialog {
                         } else {
                             // Valid main key — capture the full combination
                             capturedKeyCode   = resolvedKeyCode
-                            capturedModifiers = e.modifiersEx
+                            capturedModifiers = modifiers
                             liveModifiers     = 0
                             isCaptureDone     = true
                         }
@@ -358,9 +362,10 @@ internal object HotkeyRecorderDialog {
 
             override fun keyReleased(e: KeyEvent) {
                 e.consume()
+                val modifiers = recorderModifiers.update(e)
                 // Update live modifier display only while no main key is captured
-                if (!isCaptureDone && e.keyCode in MODIFIER_KEYS) {
-                    liveModifiers = e.modifiersEx
+                if (!isCaptureDone && recorderModifiers.isModifierKey(e.keyCode)) {
+                    liveModifiers = modifiers
                     if (!isErrorState) updateUI()
                 }
             }
