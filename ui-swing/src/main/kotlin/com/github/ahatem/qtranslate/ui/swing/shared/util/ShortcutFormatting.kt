@@ -1,5 +1,6 @@
 package com.github.ahatem.qtranslate.ui.swing.shared.util
 
+import com.formdev.flatlaf.util.SystemInfo
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 
@@ -25,6 +26,9 @@ internal fun formatChord(keyCode: Int, modifiers: Int): String = buildList {
     if (modifiers and InputEvent.CTRL_DOWN_MASK != 0) add("Ctrl")
     if (modifiers and InputEvent.ALT_DOWN_MASK != 0) add("Alt")
     if (modifiers and InputEvent.SHIFT_DOWN_MASK != 0) add("Shift")
-    if (modifiers and InputEvent.META_DOWN_MASK != 0) add("Meta")
+    if (modifiers and InputEvent.META_DOWN_MASK != 0) add(metaModifierLabel("Meta"))
     if (keyCode != 0) add(KeyEvent.getKeyText(keyCode))
 }.joinToString("+")
+
+internal fun metaModifierLabel(otherPlatformLabel: String): String =
+    if (SystemInfo.isWindows) "Win" else otherPlatformLabel
